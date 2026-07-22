@@ -23,6 +23,9 @@ find_package(ocs2_ros2_interfaces REQUIRED)
 find_package(ocs2_ros2_msgs REQUIRED)
 find_package(ocs2_sqp REQUIRED)
 find_package(pinocchio REQUIRED)
+if(TARGET pinocchio::pinocchio)
+  set(pinocchio_LIBRARIES pinocchio::pinocchio)
+endif()
 find_package(humanoid_common_mpc REQUIRED)
 find_package(humanoid_mpc_msgs REQUIRED)
 
@@ -34,9 +37,6 @@ find_package(Boost REQUIRED COMPONENTS
     log
     log_setup
 )
-
-# find_package(PkgConfig REQUIRED)
-pkg_check_modules(pinocchio REQUIRED pinocchio)
 
 find_package(Eigen3 3.3 REQUIRED NO_MODULE)
 
@@ -161,4 +161,3 @@ ament_export_include_directories(include)
 ament_export_libraries(${PROJECT_NAME})
 ament_export_dependencies(${dependencies})
 ament_package()
-
