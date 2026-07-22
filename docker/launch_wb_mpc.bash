@@ -31,6 +31,8 @@ docker run --rm -it \
   --net host \
   --privileged \
   -u root \
+  -e TERM="${TERM:-xterm-256color}" \
+  -e COLORTERM="${COLORTERM:-truecolor}" \
   -e DISPLAY \
   -e QT_X11_NO_MITSHM=1 \
   -e XAUTHORITY="${XAUTH}" \
@@ -40,7 +42,6 @@ docker run --rm -it \
   -v "${HOST_WS}:/wb_humanoid_mpc_ws:cached" \
   --workdir /wb_humanoid_mpc_ws \
   wb-humanoid-mpc:dev \
-  bash
+  bash --rcfile /wb_humanoid_mpc_ws/src/wb_humanoid_mpc/docker/container_bashrc
 
 echo "Done."
-
