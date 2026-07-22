@@ -25,11 +25,35 @@ fi
 # ROOT_COLCON_WS 
 HOST_WS="$(realpath "${PWD}/../../..")"
 
+GPU_ARGS=()
+if [ "${ENABLE_NVIDIA_GPU:-0}" = "1" ]; then
+  if ! command -v nvidia-container-cli >/dev/null 2>&1 && ! command -v nvidia-container-runtime >/dev/null 2>&1; then
+    echo "warning: ENABLE_NVIDIA_GPU=1, but NVIDIA Container Toolkit was not found; starting without --gpus." >&2
+  else
+    GPU_ARGS=(
+      --gpus all
+      -e NVIDIA_VISIBLE_DEVICES=all
+      -e NVIDIA_DRIVER_CAPABILITIES=all
+    )
+  fi
+elif command -v nvidia-smi >/dev/null 2>&1; then
+  echo "info: host NVIDIA GPU detected; set ENABLE_NVIDIA_GPU=1 to request Docker GPU passthrough." >&2
+fi
+
+if [ "${ENABLE_NVIDIA_CDI:-0}" = "1" ]; then
+  GPU_ARGS=(
+    --device nvidia.com/gpu=all
+    -e NVIDIA_VISIBLE_DEVICES=all
+    -e NVIDIA_DRIVER_CAPABILITIES=all
+  )
+fi
+
 # Run the container, mounting the entire workspace
 docker run --rm -it \
   --name wb-mpc-dev \
   --net host \
   --privileged \
+  "${GPU_ARGS[@]}" \
   -u root \
   -e TERM="${TERM:-xterm-256color}" \
   -e COLORTERM="${COLORTERM:-truecolor}" \

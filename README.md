@@ -43,6 +43,13 @@ Then initialize all submodules using:
 cd wb-humanoid-mpc
 git submodule update --init --recursive
 ```
+
+For ROS Jazzy, apply the local ocs2 Pinocchio compatibility patch:
+
+```bash
+./scripts/patch_ocs2_ros2_jazzy_pinocchio.bash
+```
+
 ### Install Dependencies
 The project supports both Dockerized workspaces (recommended) or a local installation for developing and running the humanoid MPC. 
 
@@ -70,6 +77,20 @@ cd /path/to/humanoid_mpc_ws/src/wb_humanoid_mpc/docker
 ```
 
 </details>
+
+### NVIDIA RViz visualization
+
+For NVIDIA GPU accelerated RViz, the host must have the NVIDIA Container Toolkit configured for Docker. Then launch with:
+
+```bash
+ENABLE_NVIDIA_GPU=1 ./launch_wb_mpc.bash
+```
+
+If RViz prints `failed to load driver: nvidia-drm`, verify the host setup with:
+
+```bash
+sudo docker run --rm --gpus all ubuntu nvidia-smi
+```
 
 <details>
 <summary>Install Dependencies Locally</summary>
