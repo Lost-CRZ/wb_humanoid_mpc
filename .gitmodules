@@ -17,3 +17,7 @@
 	path = lib/placo
 	url = https://github.com/Rhoban/placo.git
 	branch = master
+[submodule "lib/pico"]
+	path = lib/pico
+	url = git@github.com:Lost-CRZ/PicoTFBroadCaster.git
+	branch = master
