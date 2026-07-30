@@ -3,6 +3,7 @@ placo_arm_ik:
     robot:
       side: left
       base_frame: torso_link
+      elbow_frame: left_elbow_link
       ee_frame: left_wrist_yaw_link
       urdf_path: ""
     interactive_marker:
@@ -12,6 +13,8 @@ placo_arm_ik:
     target:
       source: interactive_marker
       tf_frame: g1_left_hand_target
+      use_elbow: false
+      elbow_tf_frame: g1_left_elbow_target
     solver:
       publish_rate: 60.0
       hz: 500
@@ -19,7 +22,9 @@ placo_arm_ik:
       weights:
         position: 2.0
         orientation: 0.06
+        elbow_position: 0.25
         regularization: 0.0001
       deadband:
         position: 0.01
         orientation: 0.01
+        elbow_position: 0.015

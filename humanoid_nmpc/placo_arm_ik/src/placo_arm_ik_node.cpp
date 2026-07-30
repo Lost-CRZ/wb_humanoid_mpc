@@ -33,6 +33,7 @@ struct PlacoArmIkNodeParams
   std::string marker_server_namespace;
   std::string target_source;
   std::string tf_target_frame;
+  std::string tf_elbow_target_frame;
   double marker_scale = 0.0;
   double publish_rate = 0.0;
   placo_arm_ik::PlacoArmIkSolverParams solver;
@@ -188,6 +189,8 @@ private:
     params.solver.urdf_path = declare_parameter<std::string>("robot.urdf_path", "");
     params.solver.ee_frame =
       declare_parameter<std::string>("robot.ee_frame", params.side + "_wrist_yaw_link");
+    params.solver.elbow_frame =
+      declare_parameter<std::string>("robot.elbow_frame", params.side + "_elbow_link");
     params.marker_name =
       declare_parameter<std::string>("interactive_marker.name", "placo_arm_ik_target");
     params.marker_server_namespace =
@@ -196,16 +199,23 @@ private:
     params.target_source = declare_parameter<std::string>("target.source", "interactive_marker");
     params.tf_target_frame = declare_parameter<std::string>(
       "target.tf_frame", "g1_" + params.side + "_hand_target");
+    params.solver.use_elbow_task = declare_parameter<bool>("target.use_elbow", false);
+    params.tf_elbow_target_frame = declare_parameter<std::string>(
+      "target.elbow_tf_frame", "g1_" + params.side + "_elbow_target");
     params.publish_rate = declareNumericParameter("solver.publish_rate");
     params.solver.hz = declareNumericParameter("solver.hz");
     params.solver.joint_velocity_limit =
       declareNumericParameter("solver.joint_velocity_limit");
     params.solver.position_weight = declareNumericParameter("solver.weights.position");
     params.solver.orientation_weight = declareNumericParameter("solver.weights.orientation");
+    params.solver.elbow_position_weight =
+      declareNumericParameter("solver.weights.elbow_position", 0.0);
     params.solver.regularization_weight =
       declareNumericParameter("solver.weights.regularization");
     params.solver.position_deadband = declareNumericParameter("solver.deadband.position", 0.0);
     params.solver.orientation_deadband = declareNumericParameter("solver.deadband.orientation", 0.0);
+    params.solver.elbow_position_deadband =
+      declareNumericParameter("solver.deadband.elbow_position", 0.0);
 
     if (params.solver.urdf_path.empty()) {
       params.solver.urdf_path = default_urdf;
@@ -222,6 +232,12 @@ private:
     }
     if (params.target_source == "tf" && params.tf_target_frame.empty()) {
       throw std::runtime_error("target.tf_frame must not be empty when target.source is 'tf'");
+    }
+    if (params.solver.use_elbow_task && params.target_source != "tf") {
+      throw std::runtime_error("target.use_elbow is only supported when target.source is 'tf'");
+    }
+    if (params.solver.use_elbow_task && params.tf_elbow_target_frame.empty()) {
+      throw std::runtime_error("target.elbow_tf_frame must not be empty when target.use_elbow is true");
     }
     if (params.publish_rate <= 0.0 || params.marker_scale <= 0.0) {
       throw std::runtime_error("solver.publish_rate and interactive_marker.scale must be positive");
@@ -318,6 +334,22 @@ private:
         get_logger(), *get_clock(), 2000,
         "Waiting for IK target TF %s -> %s: %s",
         params_.base_frame.c_str(), params_.tf_target_frame.c_str(), e.what());
+    }
+
+    if (!params_.solver.use_elbow_task) {
+      return;
+    }
+
+    try {
+      const auto tf_msg = tf_buffer_.lookupTransform(
+        params_.base_frame, params_.tf_elbow_target_frame, tf2::TimePointZero);
+      std::lock_guard<std::mutex> lock(target_mutex_);
+      solver_->setElbowTargetPosition(transformMsgToEigen(tf_msg).translation());
+    } catch (const tf2::TransformException & e) {
+      RCLCPP_WARN_THROTTLE(
+        get_logger(), *get_clock(), 2000,
+        "Waiting for IK elbow target TF %s -> %s: %s",
+        params_.base_frame.c_str(), params_.tf_elbow_target_frame.c_str(), e.what());
     }
   }
 

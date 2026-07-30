@@ -57,6 +57,9 @@ struct PlacoArmIkSolver::Impl
     if (params.ee_frame.empty()) {
       throw std::runtime_error("robot.ee_frame must not be empty");
     }
+    if (params.use_elbow_task && params.elbow_frame.empty()) {
+      throw std::runtime_error("robot.elbow_frame must not be empty when target.use_elbow is true");
+    }
     if (params.joint_names.empty()) {
       throw std::runtime_error("joint_names must not be empty");
     }
@@ -64,11 +67,13 @@ struct PlacoArmIkSolver::Impl
       throw std::runtime_error("solver.hz and solver.joint_velocity_limit must be positive");
     }
     if (params.position_weight < 0.0 || params.orientation_weight < 0.0 ||
-      params.regularization_weight < 0.0)
+      params.elbow_position_weight < 0.0 || params.regularization_weight < 0.0)
     {
       throw std::runtime_error("solver weights must be non-negative");
     }
-    if (params.position_deadband < 0.0 || params.orientation_deadband < 0.0) {
+    if (params.position_deadband < 0.0 || params.orientation_deadband < 0.0 ||
+      params.elbow_position_deadband < 0.0)
+    {
       throw std::runtime_error("solver deadband thresholds must be non-negative");
     }
 
@@ -88,6 +93,13 @@ struct PlacoArmIkSolver::Impl
     target_pose = robot->get_T_world_frame(params.ee_frame);
     target_task = solver->add_frame_task(params.ee_frame, target_pose);
     target_task.configure("end_effector_target", "soft", params.position_weight, params.orientation_weight);
+    if (params.use_elbow_task) {
+      elbow_target_position = robot->get_T_world_frame(params.elbow_frame).translation();
+      Eigen::Affine3d elbow_target = Eigen::Affine3d::Identity();
+      elbow_target.translation() = elbow_target_position;
+      elbow_task = solver->add_frame_task(params.elbow_frame, elbow_target);
+      elbow_task.configure("elbow_guide", "soft", params.elbow_position_weight, 0.0);
+    }
     solver->add_regularization_task(params.regularization_weight);
   }
 
@@ -95,7 +107,9 @@ struct PlacoArmIkSolver::Impl
   std::unique_ptr<RobotWrapper> robot;
   std::unique_ptr<KinematicsSolver> solver;
   FrameTask target_task;
+  FrameTask elbow_task;
   Eigen::Affine3d target_pose = Eigen::Affine3d::Identity();
+  Eigen::Vector3d elbow_target_position = Eigen::Vector3d::Zero();
 };
 
 PlacoArmIkSolver::PlacoArmIkSolver(const PlacoArmIkSolverParams & params)
@@ -115,19 +129,36 @@ void PlacoArmIkSolver::setTargetPose(const Eigen::Affine3d & target_pose)
   impl_->target_pose = target_pose;
 }
 
+void PlacoArmIkSolver::setElbowTargetPosition(const Eigen::Vector3d & target_position)
+{
+  impl_->elbow_target_position = target_position;
+}
+
 void PlacoArmIkSolver::step()
 {
   const Eigen::Affine3d current_pose = impl_->robot->get_T_world_frame(impl_->params.ee_frame);
   const double position_error =
     (impl_->target_pose.translation() - current_pose.translation()).norm();
   const double angle_error = orientationError(current_pose, impl_->target_pose);
+  double elbow_position_error = 0.0;
+  if (impl_->params.use_elbow_task) {
+    elbow_position_error =
+      (impl_->elbow_target_position -
+      impl_->robot->get_T_world_frame(impl_->params.elbow_frame).translation()).norm();
+  }
   if (position_error <= impl_->params.position_deadband &&
-    angle_error <= impl_->params.orientation_deadband)
+    angle_error <= impl_->params.orientation_deadband &&
+    elbow_position_error <= impl_->params.elbow_position_deadband)
   {
     return;
   }
 
   impl_->target_task.set_T_world_frame(impl_->target_pose);
+  if (impl_->params.use_elbow_task) {
+    Eigen::Affine3d elbow_target = Eigen::Affine3d::Identity();
+    elbow_target.translation() = impl_->elbow_target_position;
+    impl_->elbow_task.set_T_world_frame(elbow_target);
+  }
   impl_->solver->solve(true);
   impl_->robot->update_kinematics();
 }
