@@ -50,7 +50,7 @@ ROBOT_MODEL_PACKAGES := $(call find_ros2_packages,$(current_path)/robot_models)
 
 RUNTIME_PACKAGES := $(call find_ros2_packages,$(current_path)/robot_runtime)
 
-VENDOR_PACKAGES := placo_vendor
+VENDOR_PACKAGES := placo_vendor pico_tf_broadcaster
 
 # Unified package list
 PACKAGES ?= $(VENDOR_PACKAGES) $(NMPC_PACKAGES) $(ROBOT_MODEL_PACKAGES) $(RUNTIME_PACKAGES)
