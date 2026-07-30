@@ -13,6 +13,8 @@
 #include <rcl_interfaces/msg/parameter_descriptor.hpp>
 #include <rclcpp/rclcpp.hpp>
 #include <sensor_msgs/msg/joint_state.hpp>
+#include <tf2_ros/buffer.h>
+#include <tf2_ros/transform_listener.h>
 #include <visualization_msgs/msg/interactive_marker.hpp>
 #include <visualization_msgs/msg/interactive_marker_control.hpp>
 #include <visualization_msgs/msg/interactive_marker_feedback.hpp>
@@ -29,6 +31,8 @@ struct PlacoArmIkNodeParams
   std::string base_frame;
   std::string marker_name;
   std::string marker_server_namespace;
+  std::string target_source;
+  std::string tf_target_frame;
   double marker_scale = 0.0;
   double publish_rate = 0.0;
   placo_arm_ik::PlacoArmIkSolverParams solver;
@@ -58,6 +62,25 @@ geometry_msgs::msg::Pose eigenToPoseMsg(const Eigen::Affine3d & transform)
   pose.orientation.y = q.y();
   pose.orientation.z = q.z();
   return pose;
+}
+
+Eigen::Affine3d transformMsgToEigen(const geometry_msgs::msg::TransformStamped & msg)
+{
+  Eigen::Affine3d out = Eigen::Affine3d::Identity();
+  out.translation() = Eigen::Vector3d(
+    msg.transform.translation.x,
+    msg.transform.translation.y,
+    msg.transform.translation.z);
+  Eigen::Quaterniond q(
+    msg.transform.rotation.w,
+    msg.transform.rotation.x,
+    msg.transform.rotation.y,
+    msg.transform.rotation.z);
+  if (q.norm() < 1e-9) {
+    q = Eigen::Quaterniond::Identity();
+  }
+  out.linear() = q.normalized().toRotationMatrix();
+  return out;
 }
 
 visualization_msgs::msg::Marker makeTargetMarker()
@@ -124,23 +147,29 @@ class PlacoArmIkNode final : public rclcpp::Node
 {
 public:
   PlacoArmIkNode()
-  : Node("placo_arm_ik")
+  : Node("placo_arm_ik"),
+    tf_buffer_(this->get_clock()),
+    tf_listener_(tf_buffer_)
   {
     params_ = loadParams();
     solver_ = std::make_unique<placo_arm_ik::PlacoArmIkSolver>(params_.solver);
     joint_state_pub_ = create_publisher<sensor_msgs::msg::JointState>("joint_states", 10);
-    setupInteractiveMarker();
+    if (params_.target_source == "interactive_marker") {
+      setupInteractiveMarker();
+    }
 
     timer_ = create_wall_timer(
       std::chrono::duration<double>(1.0 / params_.publish_rate),
       [this]() {
+        updateTfTarget();
         stepIk();
         publishJointState();
       });
 
     RCLCPP_INFO(
-      get_logger(), "placo_arm_ik ready: side=%s urdf=%s ee_frame=%s",
-      params_.side.c_str(), params_.solver.urdf_path.c_str(), params_.solver.ee_frame.c_str());
+      get_logger(), "placo_arm_ik ready: side=%s urdf=%s ee_frame=%s target_source=%s",
+      params_.side.c_str(), params_.solver.urdf_path.c_str(), params_.solver.ee_frame.c_str(),
+      params_.target_source.c_str());
   }
 
 private:
@@ -164,6 +193,9 @@ private:
     params.marker_server_namespace =
       declare_parameter<std::string>("interactive_marker.server_namespace", "placo_arm_ik_marker");
     params.marker_scale = declareNumericParameter("interactive_marker.scale", 0.22);
+    params.target_source = declare_parameter<std::string>("target.source", "interactive_marker");
+    params.tf_target_frame = declare_parameter<std::string>(
+      "target.tf_frame", "g1_" + params.side + "_hand_target");
     params.publish_rate = declareNumericParameter("solver.publish_rate");
     params.solver.hz = declareNumericParameter("solver.hz");
     params.solver.joint_velocity_limit =
@@ -184,6 +216,12 @@ private:
       params.marker_server_namespace.empty())
     {
       throw std::runtime_error("robot.base_frame and interactive marker names must not be empty");
+    }
+    if (params.target_source != "interactive_marker" && params.target_source != "tf") {
+      throw std::runtime_error("target.source must be 'interactive_marker' or 'tf'");
+    }
+    if (params.target_source == "tf" && params.tf_target_frame.empty()) {
+      throw std::runtime_error("target.tf_frame must not be empty when target.source is 'tf'");
     }
     if (params.publish_rate <= 0.0 || params.marker_scale <= 0.0) {
       throw std::runtime_error("solver.publish_rate and interactive_marker.scale must be positive");
@@ -264,6 +302,25 @@ private:
     solver_->setTargetPose(poseMsgToEigen(feedback->pose));
   }
 
+  void updateTfTarget()
+  {
+    if (params_.target_source != "tf") {
+      return;
+    }
+
+    try {
+      const auto tf_msg = tf_buffer_.lookupTransform(
+        params_.base_frame, params_.tf_target_frame, tf2::TimePointZero);
+      std::lock_guard<std::mutex> lock(target_mutex_);
+      solver_->setTargetPose(transformMsgToEigen(tf_msg));
+    } catch (const tf2::TransformException & e) {
+      RCLCPP_WARN_THROTTLE(
+        get_logger(), *get_clock(), 2000,
+        "Waiting for IK target TF %s -> %s: %s",
+        params_.base_frame.c_str(), params_.tf_target_frame.c_str(), e.what());
+    }
+  }
+
   void stepIk()
   {
     try {
@@ -289,6 +346,8 @@ private:
 
   rclcpp::Publisher<sensor_msgs::msg::JointState>::SharedPtr joint_state_pub_;
   std::unique_ptr<interactive_markers::InteractiveMarkerServer> marker_server_;
+  tf2_ros::Buffer tf_buffer_;
+  tf2_ros::TransformListener tf_listener_;
   rclcpp::TimerBase::SharedPtr timer_;
 };
 

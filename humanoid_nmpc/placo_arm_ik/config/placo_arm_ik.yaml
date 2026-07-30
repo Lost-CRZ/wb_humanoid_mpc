@@ -9,13 +9,16 @@ placo_arm_ik:
       name: placo_arm_ik_target
       server_namespace: placo_arm_ik_marker
       scale: 0.20
+    target:
+      source: interactive_marker
+      tf_frame: g1_left_hand_target
     solver:
       publish_rate: 60.0
       hz: 500
-      joint_velocity_limit: 2.0
+      joint_velocity_limit: 3.0
       weights:
-        position: 1.0
-        orientation: 0.05
+        position: 2.0
+        orientation: 0.06
         regularization: 0.0001
       deadband:
         position: 0.01

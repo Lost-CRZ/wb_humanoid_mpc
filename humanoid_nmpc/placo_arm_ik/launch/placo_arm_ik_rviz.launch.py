@@ -15,6 +15,7 @@ def generate_launch_description():
         "_arm.urdf",
     ]
     ee_frame = [side, "_wrist_yaw_link"]
+    tf_target_frame = ["g1_", side, "_hand_target"]
     rviz_config = PathJoinSubstitution([
         FindPackageShare("placo_arm_ik"),
         "rviz",
@@ -26,6 +27,8 @@ def generate_launch_description():
         DeclareLaunchArgument("side", default_value="left"),
         DeclareLaunchArgument("world_frame", default_value="world"),
         DeclareLaunchArgument("base_frame", default_value="torso_link"),
+        DeclareLaunchArgument("target_source", default_value="interactive_marker"),
+        DeclareLaunchArgument("tf_target_frame", default_value=tf_target_frame),
         DeclareLaunchArgument(
             "params_file",
             default_value=PathJoinSubstitution([
@@ -67,6 +70,8 @@ def generate_launch_description():
                 "robot.urdf_path": arm_urdf,
                 "robot.base_frame": LaunchConfiguration("base_frame"),
                 "robot.ee_frame": ee_frame,
+                "target.source": LaunchConfiguration("target_source"),
+                "target.tf_frame": LaunchConfiguration("tf_target_frame"),
             }],
         ),
         Node(

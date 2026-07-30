@@ -18,6 +18,7 @@ find_package(rclcpp REQUIRED)
 find_package(sensor_msgs REQUIRED)
 find_package(tf2 REQUIRED)
 find_package(tf2_eigen REQUIRED)
+find_package(tf2_ros REQUIRED)
 find_package(visualization_msgs REQUIRED)
 
 add_library(placo_arm_ik_solver STATIC
@@ -58,6 +59,7 @@ ament_target_dependencies(placo_arm_ik_node
   sensor_msgs
   tf2
   tf2_eigen
+  tf2_ros
   visualization_msgs)
 
 target_link_libraries(placo_arm_ik_node

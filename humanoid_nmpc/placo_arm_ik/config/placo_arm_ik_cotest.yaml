@@ -1,0 +1,51 @@
+placo_left_arm_ik:
+  ros__parameters:
+    robot:
+      side: left
+      base_frame: torso_link
+      ee_frame: left_wrist_yaw_link
+      urdf_path: ""
+    interactive_marker:
+      name: placo_left_arm_ik_target
+      server_namespace: placo_left_arm_ik_marker
+      scale: 0.20
+    target:
+      source: tf
+      tf_frame: g1_left_hand_target
+    solver:
+      publish_rate: 60.0
+      hz: 500
+      joint_velocity_limit: 3.0
+      weights:
+        position: 2.0
+        orientation: 0.06
+        regularization: 0.0001
+      deadband:
+        position: 0.01
+        orientation: 0.01
+
+placo_right_arm_ik:
+  ros__parameters:
+    robot:
+      side: right
+      base_frame: torso_link
+      ee_frame: right_wrist_yaw_link
+      urdf_path: ""
+    interactive_marker:
+      name: placo_right_arm_ik_target
+      server_namespace: placo_right_arm_ik_marker
+      scale: 0.20
+    target:
+      source: tf
+      tf_frame: g1_right_hand_target
+    solver:
+      publish_rate: 60.0
+      hz: 500
+      joint_velocity_limit: 3.0
+      weights:
+        position: 2.0
+        orientation: 0.06
+        regularization: 0.0001
+      deadband:
+        position: 0.01
+        orientation: 0.01
