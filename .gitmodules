@@ -13,3 +13,7 @@
 [submodule "lib/ocs2_ros2"]
 	path = lib/ocs2_ros2
 	url = https://github.com/manumerous/ocs2_ros2.git
+[submodule "lib/placo"]
+	path = lib/placo
+	url = https://github.com/Rhoban/placo.git
+	branch = master

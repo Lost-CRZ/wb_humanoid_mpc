@@ -50,8 +50,10 @@ ROBOT_MODEL_PACKAGES := $(call find_ros2_packages,$(current_path)/robot_models)
 
 RUNTIME_PACKAGES := $(call find_ros2_packages,$(current_path)/robot_runtime)
 
+VENDOR_PACKAGES := placo_vendor
+
 # Unified package list
-PACKAGES ?= $(NMPC_PACKAGES) $(ROBOT_MODEL_PACKAGES) $(RUNTIME_PACKAGES)
+PACKAGES ?= $(VENDOR_PACKAGES) $(NMPC_PACKAGES) $(ROBOT_MODEL_PACKAGES) $(RUNTIME_PACKAGES)
 
 ############################################################
 # Customizable Configuration - User can override these
@@ -215,4 +217,3 @@ run-mpc-tests:
 	source install/setup.bash && \
 	colcon test --event-handlers console_direct+ --return-code-on-test-failure --packages-select humanoid_common_mpc \
 	humanoid_common_mpc_ros2 humanoid_centroidal_mpc humanoid_centroidal_mpc_ros2 humanoid_wb_mpc
-

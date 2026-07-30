@@ -11,6 +11,7 @@ liburdfdom-dev
 libabsl-dev
 libxinerama-dev
 libxcursor-dev
+libjsoncpp-dev
 libxi-dev
 ninja-build
 ccache
@@ -23,6 +24,8 @@ ros-${ROS_DISTRO}-joint-state-publisher-gui
 ros-${ROS_DISTRO}-xacro
 ros-${ROS_DISTRO}-mcap-vendor
 ros-${ROS_DISTRO}-interactive-markers
+ros-${ROS_DISTRO}-eigenpy
+ros-${ROS_DISTRO}-eiquadprog
 ros-${ROS_DISTRO}-pinocchio
 ros-${ROS_DISTRO}-rviz2
 ros-${ROS_DISTRO}-rosidl-typesupport-fastrtps-c
