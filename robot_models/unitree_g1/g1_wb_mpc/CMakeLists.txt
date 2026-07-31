@@ -12,6 +12,7 @@ find_package(ament_cmake REQUIRED)
 find_package(ament_index_cpp REQUIRED)
 find_package(rclcpp REQUIRED)
 find_package(humanoid_wb_mpc_ros2 REQUIRED)
+find_package(ik_wb_mpc REQUIRED)
 
 find_package(GTest REQUIRED)
 
@@ -42,6 +43,7 @@ set(dependencies
   ament_index_cpp
   rclcpp
   humanoid_wb_mpc_ros2
+  ik_wb_mpc
 )
 
 #############

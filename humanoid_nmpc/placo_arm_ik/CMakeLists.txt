@@ -65,8 +65,14 @@ ament_target_dependencies(placo_arm_ik_node
 target_link_libraries(placo_arm_ik_node
   placo_arm_ik_solver)
 
+install(TARGETS placo_arm_ik_solver
+  EXPORT export_placo_arm_ik_solver
+  ARCHIVE DESTINATION lib
+  LIBRARY DESTINATION lib
+  RUNTIME DESTINATION lib/${PROJECT_NAME})
+
 install(TARGETS placo_arm_ik_node
-  DESTINATION lib/${PROJECT_NAME})
+  RUNTIME DESTINATION lib/${PROJECT_NAME})
 
 install(DIRECTORY config launch rviz
   DESTINATION share/${PROJECT_NAME})
@@ -74,4 +80,6 @@ install(DIRECTORY config launch rviz
 install(DIRECTORY include/
   DESTINATION include)
 
+ament_export_targets(export_placo_arm_ik_solver HAS_LIBRARY_TARGET)
+ament_export_dependencies(placo_vendor)
 ament_package()

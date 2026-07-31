@@ -22,6 +22,8 @@
   <depend>pinocchio</depend>
   <depend>humanoid_common_mpc</depend>
   <depend>humanoid_wb_mpc_ros2</depend>
+  <depend>ik_wb_mpc</depend>
+  <exec_depend>pico_tf_broadcaster</exec_depend>
 
   <test_depend>ament_cmake_gtest</test_depend>
   <test_depend>ament_cmake_clang_format</test_depend>

@@ -1,0 +1,42 @@
+/**:
+  ros__parameters:
+    ik_reference:
+      base_frame: torso_link
+      left_target_frame: g1_left_hand_target
+      right_target_frame: g1_right_hand_target
+      rollout_time_step: 0.002
+      output_samples: 31
+      left_arm:
+        enabled: true
+        urdf_path: ""
+        ee_frame: left_wrist_yaw_link
+        elbow_frame: left_elbow_link
+        use_elbow: false
+        default_joint_positions: [0.0, 0.2, 0.0, 0.8, 0.0, 0.0, 0.0]
+        joint_velocity_limit: 3.0
+        weights:
+          position: 2.0
+          orientation: 0.02
+          elbow_position: 0.25
+          regularization: 0.0001
+        deadband:
+          position: 0.01
+          orientation: 0.01
+          elbow_position: 0.015
+      right_arm:
+        enabled: true
+        urdf_path: ""
+        ee_frame: right_wrist_yaw_link
+        elbow_frame: right_elbow_link
+        use_elbow: false
+        default_joint_positions: [0.0, -0.2, 0.0, 0.8, 0.0, 0.0, 0.0]
+        joint_velocity_limit: 3.0
+        weights:
+          position: 2.0
+          orientation: 0.02
+          elbow_position: 0.25
+          regularization: 0.0001
+        deadband:
+          position: 0.01
+          orientation: 0.01
+          elbow_position: 0.015

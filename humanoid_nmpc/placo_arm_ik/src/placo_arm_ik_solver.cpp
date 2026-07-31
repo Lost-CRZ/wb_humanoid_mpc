@@ -134,6 +134,20 @@ void PlacoArmIkSolver::setElbowTargetPosition(const Eigen::Vector3d & target_pos
   impl_->elbow_target_position = target_position;
 }
 
+void PlacoArmIkSolver::setJointPositions(const std::vector<double> & positions)
+{
+  if (positions.size() != impl_->params.joint_names.size()) {
+    throw std::runtime_error("setJointPositions expected " +
+      std::to_string(impl_->params.joint_names.size()) + " positions, got " +
+      std::to_string(positions.size()));
+  }
+
+  for (size_t i = 0; i < positions.size(); ++i) {
+    impl_->robot->set_joint(impl_->params.joint_names[i], positions[i]);
+  }
+  impl_->robot->update_kinematics();
+}
+
 void PlacoArmIkSolver::step()
 {
   const Eigen::Affine3d current_pose = impl_->robot->get_T_world_frame(impl_->params.ee_frame);

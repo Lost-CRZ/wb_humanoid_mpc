@@ -196,6 +196,18 @@ launch-wb-g1-dummy-sim:
 	source install/setup.bash && \
 	ros2 launch g1_wb_mpc dummy_sim.launch.py 
 
+launch-wb-g1-ik-sqp:
+	cd ${build_dir} && \
+	source ${ros_source_file} && \
+	source install/setup.bash && \
+	ros2 launch g1_wb_mpc ik_sqp.launch.py $(ARGS)
+
+launch-wb-g1-ik-sim:
+	cd ${build_dir} && \
+	source ${ros_source_file} && \
+	source install/setup.bash && \
+	ros2 launch g1_wb_mpc ik_mujoco_sim.launch.py $(ARGS)
+
 launch-wb-g1-sim:
 	cd ${build_dir} && \
 	source ${ros_source_file} && \

@@ -127,6 +127,19 @@ WBMpcInterface::WBMpcInterface(const std::string& taskFile, const std::string& u
 /******************************************************************************************************/
 /******************************************************************************************************/
 /******************************************************************************************************/
+void WBMpcInterface::setSwitchedModelReferenceManager(std::shared_ptr<SwitchedModelReferenceManager> referenceManagerPtr) {
+  if (problemPtr_ != nullptr) {
+    throw std::runtime_error("setSwitchedModelReferenceManager must be called before setupOptimalControlProblem()");
+  }
+  if (referenceManagerPtr == nullptr) {
+    throw std::invalid_argument("referenceManagerPtr must not be null");
+  }
+  referenceManagerPtr_ = std::move(referenceManagerPtr);
+}
+
+/******************************************************************************************************/
+/******************************************************************************************************/
+/******************************************************************************************************/
 
 void WBMpcInterface::setupOptimalControlProblem() {
   HumanoidCostConstraintFactory factory =

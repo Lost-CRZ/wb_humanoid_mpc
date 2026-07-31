@@ -85,9 +85,10 @@ class WBMpcInterface final : public RobotInterface {
   const WBAccelMpcRobotModel<scalar_t>& getMpcRobotModel() const { return *mpcRobotModelPtr_; }
   const WBAccelMpcRobotModel<ad_scalar_t>& getMpcRobotModelAD() const { return *mpcRobotModelADPtr_; }
 
- private:
+  void setSwitchedModelReferenceManager(std::shared_ptr<SwitchedModelReferenceManager> referenceManagerPtr);
   void setupOptimalControlProblem();
 
+ private:
   std::unique_ptr<StateInputConstraint> getStanceFootConstraint(const EndEffectorDynamics<scalar_t>& eeDynamics, size_t contactPointIndex);
   std::unique_ptr<StateInputConstraint> getNormalVelocityConstraint(const EndEffectorDynamics<scalar_t>& eeDynamics,
                                                                     size_t contactPointIndex);

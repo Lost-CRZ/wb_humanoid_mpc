@@ -39,6 +39,7 @@ public:
   const Eigen::Affine3d & targetPose() const;
   void setTargetPose(const Eigen::Affine3d & target_pose);
   void setElbowTargetPosition(const Eigen::Vector3d & target_position);
+  void setJointPositions(const std::vector<double> & positions);
   void step();
   std::vector<double> jointPositions() const;
 

@@ -26,6 +26,7 @@ find_package(ocs2_mpc REQUIRED)
 find_package(ocs2_sqp REQUIRED)
 find_package(ocs2_robotic_tools REQUIRED)
 find_package(humanoid_wb_mpc REQUIRED)
+find_package(ik_wb_mpc REQUIRED)
 find_package(ocs2_pinocchio_interface REQUIRED)
 find_package(humanoid_common_mpc_ros2 REQUIRED)
 find_package(mujoco_sim_interface REQUIRED)
@@ -83,6 +84,7 @@ set(dependencies
   ocs2_sqp
   ocs2_robotic_tools
   humanoid_wb_mpc
+  ik_wb_mpc
   ocs2_pinocchio_interface
   humanoid_common_mpc_ros2
   mujoco_sim_interface
@@ -115,6 +117,15 @@ ament_target_dependencies(humanoid_wb_mpc_sqp_node
 )
 target_compile_options(humanoid_wb_mpc_sqp_node PUBLIC ${FLAGS})
 
+# IK Reference MPC Node
+add_executable(humanoid_wb_mpc_ik_sqp_node
+  src/WBMpcIkSqpNode.cpp
+)
+ament_target_dependencies(humanoid_wb_mpc_ik_sqp_node
+  ${dependencies}
+)
+target_compile_options(humanoid_wb_mpc_ik_sqp_node PUBLIC ${FLAGS})
+
 # Pose Command Node
 add_executable(humanoid_wb_mpc_pose_command_node
   src/WBMpcPoseCommandNode.cpp
@@ -138,6 +149,20 @@ target_link_libraries(humanoid_wb_mpc_sim
 )
 target_compile_options(humanoid_wb_mpc_sim PUBLIC ${FLAGS})
 
+# IK reference sim executable
+add_executable(humanoid_wb_mpc_ik_sim
+  src/WBMpcIkRobotSim.cpp
+)
+ament_target_dependencies(humanoid_wb_mpc_ik_sim
+  ${dependencies}
+)
+target_link_libraries(humanoid_wb_mpc_ik_sim
+        absl::flat_hash_map
+        glfw
+        GLEW
+)
+target_compile_options(humanoid_wb_mpc_ik_sim PUBLIC ${FLAGS})
+
 
 
 
@@ -151,9 +176,11 @@ target_compile_options(humanoid_wb_mpc_sim PUBLIC ${FLAGS})
 
 install(TARGETS
   humanoid_wb_mpc_sqp_node
+  humanoid_wb_mpc_ik_sqp_node
   humanoid_wb_mpc_dummy_sim_node
   humanoid_wb_mpc_pose_command_node
   humanoid_wb_mpc_sim
+  humanoid_wb_mpc_ik_sim
   DESTINATION lib/${PROJECT_NAME}
 )
 
@@ -167,4 +194,3 @@ install(TARGETS
 # ament_export_libraries(${PROJECT_NAME})
 ament_export_dependencies(${dependencies})
 ament_package()
-
