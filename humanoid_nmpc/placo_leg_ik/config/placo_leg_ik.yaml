@@ -1,0 +1,38 @@
+placo_leg_ik:
+  ros__parameters:
+    robot:
+      side: left
+      base_frame: pelvis
+      knee_frame: left_knee_link
+      ee_frame: left_ankle_roll_link
+      urdf_path: ""
+    interactive_marker:
+      name: placo_leg_ik_target
+      server_namespace: placo_leg_ik_marker
+      scale: 0.28
+    target:
+      source: interactive_marker
+      tf_frame: g1_left_foot_target
+      lock_z: false
+      lock_roll_pitch: true
+      use_knee: false
+      knee_tf_frame: g1_left_knee_target
+    solver:
+      publish_rate: 60.0
+      hz: 500
+      joint_velocity_limit: 3.0
+      weights:
+        position: 2.0
+        orientation: 0.08
+        knee_position: 0.25
+        regularization: 0.0001
+      deadband:
+        position: 0.005
+        orientation: 0.01
+        knee_position: 0.015
+      acceptance:
+        max_position_error: 0.20
+        max_orientation_error: 1.20
+        max_position_error_increase: 0.02
+        max_orientation_error_increase: 0.10
+        max_joint_delta: 0.35

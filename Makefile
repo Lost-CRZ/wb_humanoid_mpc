@@ -196,6 +196,24 @@ launch-wb-g1-dummy-sim:
 	source install/setup.bash && \
 	ros2 launch g1_wb_mpc dummy_sim.launch.py 
 
+launch-g1-leg-ik:
+	cd ${build_dir} && \
+	source ${ros_source_file} && \
+	source install/setup.bash && \
+	ros2 launch placo_leg_ik placo_leg_ik_rviz.launch.py $(ARGS)
+
+launch-g1-lower-posture:
+	cd ${build_dir} && \
+	source ${ros_source_file} && \
+	source install/setup.bash && \
+	ros2 launch lower_posture_controller lower_posture_controller.launch.py $(ARGS)
+
+launch-g1-full-ik:
+	cd ${build_dir} && \
+	source ${ros_source_file} && \
+	source install/setup.bash && \
+	ros2 launch full_ik_solver full_ik_solver.launch.py $(ARGS)
+
 launch-wb-g1-ik-sqp:
 	cd ${build_dir} && \
 	source ${ros_source_file} && \

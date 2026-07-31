@@ -1,0 +1,81 @@
+Panels:
+  - Class: rviz_common/Displays
+    Name: Displays
+Visualization Manager:
+  Class: ""
+  Displays:
+    - Alpha: 0.5
+      Class: rviz_default_plugins/Grid
+      Color: 160; 160; 164
+      Enabled: true
+      Name: Grid
+      Plane: XY
+    - Alpha: 1
+      Class: rviz_default_plugins/RobotModel
+      Description Source: Topic
+      Description Topic:
+        Value: /robot_description
+      Enabled: true
+      Name: G1 Robot
+      Visual Enabled: true
+    - Class: rviz_default_plugins/Pose
+      Enabled: true
+      Name: Base Target
+      Topic:
+        Value: /lower_posture/base_target
+    - Class: rviz_default_plugins/Pose
+      Enabled: true
+      Name: Left Foot Target
+      Topic:
+        Value: /lower_posture/left_foot_target
+    - Class: rviz_default_plugins/Pose
+      Enabled: true
+      Name: Right Foot Target
+      Topic:
+        Value: /lower_posture/right_foot_target
+    - Class: rviz_default_plugins/PointStamped
+      Enabled: true
+      Name: CoM
+      Topic:
+        Value: /lower_posture/com
+    - Class: rviz_default_plugins/Polygon
+      Enabled: true
+      Name: Support Polygon
+      Topic:
+        Value: /lower_posture/support_polygon
+    - Class: rviz_default_plugins/MarkerArray
+      Enabled: true
+      Name: G1 XY Projection
+      Namespaces:
+        g1_xy_projection: true
+      Topic:
+        Depth: 5
+        Durability Policy: Volatile
+        History Policy: Keep Last
+        Reliability Policy: Reliable
+        Value: /lower_posture/g1_xy_projection
+  Enabled: true
+  Global Options:
+    Fixed Frame: world
+    Frame Rate: 30
+  Name: root
+  Tools:
+    - Class: rviz_default_plugins/Interact
+    - Class: rviz_default_plugins/MoveCamera
+    - Class: rviz_default_plugins/Select
+  Transformation:
+    Current:
+      Class: rviz_default_plugins/TF
+  Views:
+    Current:
+      Class: rviz_default_plugins/Orbit
+      Distance: 2.5
+      Focal Point:
+        X: 0
+        Y: 0
+        Z: 0.4
+      Pitch: 0.45
+      Yaw: 0.8
+Window Geometry:
+  Height: 900
+  Width: 1200

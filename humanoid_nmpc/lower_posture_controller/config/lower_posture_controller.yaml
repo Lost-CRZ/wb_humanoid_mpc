@@ -1,0 +1,100 @@
+lower_posture_controller:
+  ros__parameters:
+    robot:
+      base_frame: pelvis
+      left_foot_frame: left_ankle_roll_link
+      right_foot_frame: right_ankle_roll_link
+      joint_names:
+        - left_hip_pitch_joint
+        - left_hip_roll_joint
+        - left_hip_yaw_joint
+        - left_knee_joint
+        - left_ankle_pitch_joint
+        - left_ankle_roll_joint
+        - right_hip_pitch_joint
+        - right_hip_roll_joint
+        - right_hip_yaw_joint
+        - right_knee_joint
+        - right_ankle_pitch_joint
+        - right_ankle_roll_joint
+      output_joint_names:
+        - left_hip_pitch_joint
+        - left_hip_roll_joint
+        - left_hip_yaw_joint
+        - left_knee_joint
+        - left_ankle_pitch_joint
+        - left_ankle_roll_joint
+        - right_hip_pitch_joint
+        - right_hip_roll_joint
+        - right_hip_yaw_joint
+        - right_knee_joint
+        - right_ankle_pitch_joint
+        - right_ankle_roll_joint
+        - waist_yaw_joint
+        - waist_roll_joint
+        - waist_pitch_joint
+        - left_shoulder_pitch_joint
+        - left_shoulder_roll_joint
+        - left_shoulder_yaw_joint
+        - left_elbow_joint
+        - left_wrist_roll_joint
+        - left_wrist_pitch_joint
+        - left_wrist_yaw_joint
+        - right_shoulder_pitch_joint
+        - right_shoulder_roll_joint
+        - right_shoulder_yaw_joint
+        - right_elbow_joint
+        - right_wrist_roll_joint
+        - right_wrist_pitch_joint
+        - right_wrist_yaw_joint
+      initial_joint_positions: [-0.2, 0.0, 0.0, 0.4, -0.2, 0.0, -0.2, 0.0, 0.0, 0.4, -0.2, 0.0]
+
+    topics:
+      joy: /pico/buttons
+      joint_state: /joint_states
+      output_joint_state: /joint_states
+      projection: /lower_posture/g1_xy_projection
+
+    output:
+      publish_base_tf: true
+      publish_projection: true
+      projection_z: 0.0
+
+    frames:
+      world: world
+
+    input:
+      use_tf_poses: false
+      self_integrate_when_no_joint_state: true
+      joint_state_timeout_s: 0.5
+
+    publish_rate_hz: 50.0
+    initial_base_height: 0.72
+
+    solver:
+      hz: 100.0
+      iterations: 4
+      joint_velocity_limit: 5.0
+      enforce_joint_limits: true
+      enforce_velocity_limits: false
+      weights:
+        # XY foot placement is soft for wheeled stance. Foot z contact remains hard.
+        foot_position: 1.0
+        flat_orientation: 1.0
+        regularization: 0.0001
+
+    commands:
+      # Pico Joy buttons: A widens, B narrows, X raises base, Y lowers base.
+      base_height_increment: 0.01
+      foot_spacing_increment: 0.01
+      min_base_height: 0.45
+      max_base_height: 0.90
+      min_foot_spacing: 0.10
+      max_foot_spacing: 0.55
+      button_debounce_s: 0.15
+
+    support_polygon:
+      foot_x_min: -0.08
+      foot_x_max: 0.14
+      foot_y_half_width: 0.05
+      com_margin: 0.0
