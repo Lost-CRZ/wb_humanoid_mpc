@@ -20,10 +20,10 @@ namespace full_ik_solver
 // Main public API:
 // - updateFromJoy() parses one Joy message and returns the parsed buttons for
 //   optional outer-layer monitoring.
-// - consume() returns and clears the latest button command.
+// - consume() returns and clears latched rising-edge button commands.
 //
 // Target/core function:
-// - Keep button layout and consume-once behavior out of the ROS node wrapper.
+// - Keep button layout and consume-once event latching out of the ROS wrapper.
 class PicoButtonReceiver
 {
 public:
@@ -32,7 +32,8 @@ public:
 
 private:
   std::mutex mutex_;
-  PicoPostureButtons latest_buttons_;
+  PicoPostureButtons latest_levels_;
+  PicoPostureButtons pending_commands_;
 };
 
 }  // namespace full_ik_solver

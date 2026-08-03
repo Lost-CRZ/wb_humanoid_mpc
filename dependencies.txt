@@ -18,6 +18,9 @@ ccache
 python3-pygame
 python3-tk
 black
+gnome-terminal
+fonts-ubuntu
+yaru-theme-gtk
 
 ros-${ROS_DISTRO}-ament-cmake-clang-format
 ros-${ROS_DISTRO}-joint-state-publisher-gui

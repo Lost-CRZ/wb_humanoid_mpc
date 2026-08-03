@@ -140,6 +140,18 @@ target_link_libraries(humanoid_wb_mpc_full_ik_sliding_sqp_node
 )
 target_compile_options(humanoid_wb_mpc_full_ik_sliding_sqp_node PUBLIC ${FLAGS})
 
+# Pico Command Monitor Node
+add_executable(pico_command_monitor_node
+  src/PicoCommandMonitorNode.cpp
+)
+ament_target_dependencies(pico_command_monitor_node
+  ${dependencies}
+)
+target_link_libraries(pico_command_monitor_node
+  full_ik_solver::full_ik_solver_core
+)
+target_compile_options(pico_command_monitor_node PUBLIC ${FLAGS})
+
 # Pose Command Node
 add_executable(humanoid_wb_mpc_pose_command_node
   src/WBMpcPoseCommandNode.cpp
@@ -192,6 +204,7 @@ install(TARGETS
   humanoid_wb_mpc_sqp_node
   humanoid_wb_mpc_ik_sqp_node
   humanoid_wb_mpc_full_ik_sliding_sqp_node
+  pico_command_monitor_node
   humanoid_wb_mpc_dummy_sim_node
   humanoid_wb_mpc_pose_command_node
   humanoid_wb_mpc_sim

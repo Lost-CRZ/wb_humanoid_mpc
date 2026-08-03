@@ -107,7 +107,7 @@ define default-build-package
 	source ${ros_source_file} && \
 	colcon build ${COMMON_COLCON_BUILD_FLAGS} --packages-up-to $(1) \
 	--cmake-args ${COMMON_CMAKE_ARGS} $(EXTRA_CMAKE_ARGS) && \
-	source $(build_dir)/install/setup.bash
+	source $(build_dir)/install/local_setup.bash
 endef
 
 define default-build-python-package
@@ -119,7 +119,7 @@ endef
 define default-test-package
   cd ${build_dir} && \
   source ${ros_source_file} && \
-  source $(build_dir)/install/setup.bash && \
+  source $(build_dir)/install/local_setup.bash && \
   colcon test --packages-select $(1) --event-handlers console_direct+ --return-code-on-test-failure
 endef
 
@@ -180,69 +180,75 @@ format:
 launch-g1-dummy-sim:
 	cd ${build_dir} && \
 	source ${ros_source_file} && \
-	source install/setup.bash && \
+	source install/local_setup.bash && \
 	ros2 launch g1_centroidal_mpc dummy_sim.launch.py 
 
 launch-g1-sim:
 	cd ${build_dir} && \
 	source ${ros_source_file} && \
-	source install/setup.bash && \
+	source install/local_setup.bash && \
 	ros2 launch g1_centroidal_mpc mujoco_sim.launch.py 
 
 
 launch-wb-g1-dummy-sim:
 	cd ${build_dir} && \
 	source ${ros_source_file} && \
-	source install/setup.bash && \
+	source install/local_setup.bash && \
 	ros2 launch g1_wb_mpc dummy_sim.launch.py 
 
 launch-g1-leg-ik:
 	cd ${build_dir} && \
 	source ${ros_source_file} && \
-	source install/setup.bash && \
+	source install/local_setup.bash && \
 	ros2 launch placo_leg_ik placo_leg_ik_rviz.launch.py $(ARGS)
 
 launch-g1-lower-posture:
 	cd ${build_dir} && \
 	source ${ros_source_file} && \
-	source install/setup.bash && \
+	source install/local_setup.bash && \
 	ros2 launch lower_posture_controller lower_posture_controller.launch.py $(ARGS)
 
 launch-g1-full-ik:
 	cd ${build_dir} && \
 	source ${ros_source_file} && \
-	source install/setup.bash && \
+	source install/local_setup.bash && \
 	ros2 launch full_ik_solver full_ik_solver.launch.py $(ARGS)
 
 launch-wb-g1-ik-sqp:
 	cd ${build_dir} && \
 	source ${ros_source_file} && \
-	source install/setup.bash && \
+	source install/local_setup.bash && \
 	ros2 launch g1_wb_mpc ik_sqp.launch.py $(ARGS)
 
 launch-wb-g1-full-ik-sliding-sqp:
 	cd ${build_dir} && \
 	source ${ros_source_file} && \
-	source install/setup.bash && \
+	source install/local_setup.bash && \
 	ros2 launch g1_wb_mpc full_ik_sliding_sqp.launch.py $(ARGS)
+
+monitor-wb-g1-pico-cmd:
+	cd ${build_dir} && \
+	source ${ros_source_file} && \
+	source install/local_setup.bash && \
+	ros2 run humanoid_wb_mpc_ros2 pico_command_monitor_node --ros-args $(ARGS)
 
 launch-wb-g1-ik-sim:
 	cd ${build_dir} && \
 	source ${ros_source_file} && \
-	source install/setup.bash && \
+	source install/local_setup.bash && \
 	ros2 launch g1_wb_mpc ik_mujoco_sim.launch.py $(ARGS)
 
 launch-wb-g1-sim:
 	cd ${build_dir} && \
 	source ${ros_source_file} && \
-	source install/setup.bash && \
+	source install/local_setup.bash && \
 	ros2 launch g1_wb_mpc mujoco_sim.launch.py 
 
 run-ocs2-tests:
 	echo "make sure you call 'make build-relwithdebinfo' to build the tests before running them." && \
 	cd ${build_dir} && \
 	source ${ros_source_file} && \
-	source install/setup.bash && \
+	source install/local_setup.bash && \
 	colcon test --event-handlers console_direct+ --return-code-on-test-failure --packages-select ocs2_robotic_assets ocs2_thirdparty \
 	ocs2_robotic_assets ocs2_ros2_msgs ocs2_core ocs2_oc ocs2_qp_solver ocs2_mpc ocs2_robotic_tools ocs2_ddp ocs2_ros2_interfaces ocs2_sqp ocs2_pinocchio_interface ocs2_centroidal_model
 
@@ -250,6 +256,6 @@ run-mpc-tests:
 	echo "make sure you call 'make build-relwithdebinfo' to build the tests before running them." && \
 	cd ${build_dir} && \
 	source ${ros_source_file} && \
-	source install/setup.bash && \
+	source install/local_setup.bash && \
 	colcon test --event-handlers console_direct+ --return-code-on-test-failure --packages-select humanoid_common_mpc \
 	humanoid_common_mpc_ros2 humanoid_centroidal_mpc humanoid_centroidal_mpc_ros2 humanoid_wb_mpc

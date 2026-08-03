@@ -2,6 +2,7 @@
 #include <cmath>
 #include <memory>
 #include <mutex>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <unordered_map>
@@ -203,6 +204,109 @@ class PicoTargetVisualizer final {
   rclcpp::Publisher<visualization_msgs::msg::MarkerArray>::SharedPtr markerPublisher_;
 };
 
+// PicoInputMonitor centralizes normal Pico transport and command diagnostics.
+//
+// Input:
+// - Joy callback timestamps, latched posture commands, target TF snapshot, and
+//   joystick-derived base velocity command.
+//
+// Output:
+// - One event print for each consumed posture command and one throttled health
+//   line for the whole Pico pipeline.
+//
+// Main API:
+// - recordJoy() is called by the Joy callback.
+// - printCommandEvent() reports semantic posture commands.
+// - printHealth() reports transport freshness without echoing raw button state.
+class PicoInputMonitor final {
+ public:
+  PicoInputMonitor(rclcpp::Node& node, std::string joyTopic, bool enabled)
+      : node_(node),
+        joyTopic_(std::move(joyTopic)),
+        enabled_(enabled) {
+  }
+
+  void recordJoy(const rclcpp::Time& stamp, size_t axisCount, size_t buttonCount) {
+    if (!enabled_) {
+      return;
+    }
+
+    std::lock_guard<std::mutex> lock(mutex_);
+    lastJoyTime_ = stamp;
+    axisCount_ = axisCount;
+    buttonCount_ = buttonCount;
+    receivedJoy_ = true;
+    ++joyCount_;
+  }
+
+  void printCommandEvent(const full_ik_solver::PicoPostureButtons& buttons, const vector4_t& baseCommand) const {
+    if (!enabled_) {
+      return;
+    }
+    if (!full_ik_solver::hasPostureCommand(buttons)) {
+      return;
+    }
+
+    RCLCPP_INFO(node_.get_logger(), "pico posture cmd: %s; base_cmd vx=%.3f vy=%.3f wz=%.3f",
+                full_ik_solver::postureCommandText(buttons).c_str(), baseCommand(0), baseCommand(1), baseCommand(3));
+  }
+
+  void printHealth(const PicoTargetSnapshot& targets, const vector4_t& baseCommand) const {
+    if (!enabled_) {
+      return;
+    }
+
+    const rclcpp::Time now = node_.now();
+
+    bool receivedJoy = false;
+    double joyAge = 0.0;
+    size_t joyCount = 0;
+    size_t axisCount = 0;
+    size_t buttonCount = 0;
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      receivedJoy = receivedJoy_;
+      joyAge = receivedJoy_ ? (now - lastJoyTime_).seconds() : -1.0;
+      joyCount = joyCount_;
+      axisCount = axisCount_;
+      buttonCount = buttonCount_;
+    }
+
+    if (!receivedJoy) {
+      RCLCPP_WARN_THROTTLE(node_.get_logger(), *node_.get_clock(), 2000, "pico pipeline: no Joy received on %s",
+                           joyTopic_.c_str());
+      return;
+    }
+
+    RCLCPP_INFO_THROTTLE(node_.get_logger(), *node_.get_clock(), 2000,
+                         "pico pipeline: joy_age=%.3fs count=%zu axes=%zu buttons=%zu hand_tf=%zu/2 elbow_tf=%zu/2 base_cmd=(%.3f, %.3f, %.3f)",
+                         joyAge, joyCount, axisCount, buttonCount, countTargets(targets.hand), countTargets(targets.elbow), baseCommand(0),
+                         baseCommand(1), baseCommand(3));
+  }
+
+ private:
+  static size_t countTargets(const full_ik_solver::OptionalPoseSet& targets) {
+    size_t count = 0;
+    for (const std::optional<Eigen::Affine3d>& target : targets) {
+      if (target.has_value()) {
+        ++count;
+      }
+    }
+    return count;
+  }
+
+  rclcpp::Node& node_;
+  std::string joyTopic_;
+  bool enabled_ = false;
+
+  mutable std::mutex mutex_;
+  rclcpp::Time lastJoyTime_;
+  size_t joyCount_ = 0;
+  size_t axisCount_ = 0;
+  size_t buttonCount_ = 0;
+  bool receivedJoy_ = false;
+};
+
 // FullIkMpcRosInputBridge owns ROS transport for the buffered full-IK reference.
 //
 // Input:
@@ -228,6 +332,7 @@ class FullIkMpcRosInputBridge final {
         fullIkConfig_(fullIkConfig),
         fullIkReferencePtr_(std::move(fullIkReferencePtr)),
         targetVisualizer_(node_, fullIkConfig_.world_frame),
+        inputMonitor_(node_, fullIkConfig_.joy_topic, declareAndGet<bool>(node_, "pico_monitor.enabled", false)),
         tfBuffer_(node_.get_clock()),
         tfListener_(tfBuffer_) {
     if (fullIkReferencePtr_ == nullptr) {
@@ -262,7 +367,7 @@ class FullIkMpcRosInputBridge final {
   // --------------------------------------------------------------------------
 
   void handleJoy(const sensor_msgs::msg::Joy::SharedPtr msg) {
-    const full_ik_solver::PicoPostureButtons buttons = buttonReceiver_.updateFromJoy(*msg);
+    buttonReceiver_.updateFromJoy(*msg);
 
     {
       std::lock_guard<std::mutex> lock(inputMutex_);
@@ -270,8 +375,7 @@ class FullIkMpcRosInputBridge final {
       receivedJoy_ = true;
     }
 
-    RCLCPP_INFO_THROTTLE(node_.get_logger(), *node_.get_clock(), 1000, "pico buttons: A=%d B=%d X=%d Y=%d",
-                         buttons.a ? 1 : 0, buttons.b ? 1 : 0, buttons.x ? 1 : 0, buttons.y ? 1 : 0);
+    inputMonitor_.recordJoy(node_.now(), msg->axes.size(), msg->buttons.size());
   }
 
   void handleJointState(const sensor_msgs::msg::JointState::SharedPtr msg) {
@@ -304,6 +408,8 @@ class FullIkMpcRosInputBridge final {
 
     fullIkReferencePtr_->pushPicoCommand(command);
     targetVisualizer_.publish(targets, node_.now());
+    inputMonitor_.printCommandEvent(command.ikInput.buttons, command.baseVelocityCommand);
+    inputMonitor_.printHealth(targets, command.baseVelocityCommand);
   }
 
   full_ik_solver::FullIkInput snapshotIkInput(const PicoTargetSnapshot& targets) {
@@ -405,6 +511,7 @@ class FullIkMpcRosInputBridge final {
   full_ik_solver::FullIkConfig fullIkConfig_;
   std::shared_ptr<FullIkBufferedReference> fullIkReferencePtr_;
   PicoTargetVisualizer targetVisualizer_;
+  PicoInputMonitor inputMonitor_;
 
   mutable std::mutex inputMutex_;
   sensor_msgs::msg::Joy latestJoy_;

@@ -152,6 +152,41 @@ inline std::string buttonStatus(const PicoPostureButtons & buttons)
   return stream.str();
 }
 
+inline bool hasPostureCommand(const PicoPostureButtons & buttons)
+{
+  return buttons.a || buttons.b || buttons.x || buttons.y;
+}
+
+inline std::string postureCommandText(const PicoPostureButtons & buttons)
+{
+  std::vector<std::string> terms;
+  if (buttons.a) {
+    terms.push_back("lateral increase");
+  }
+  if (buttons.b) {
+    terms.push_back("lateral decrease");
+  }
+  if (buttons.x) {
+    terms.push_back("height increase");
+  }
+  if (buttons.y) {
+    terms.push_back("height decrease");
+  }
+
+  if (terms.empty()) {
+    return "none";
+  }
+
+  std::ostringstream stream;
+  for (size_t i = 0; i < terms.size(); ++i) {
+    if (i > 0) {
+      stream << ", ";
+    }
+    stream << terms[i];
+  }
+  return stream.str();
+}
+
 struct PostureTargetConfig
 {
   double base_height_increment = 0.01;
@@ -401,7 +436,7 @@ class SolverMonitor
 {
 public:
   explicit SolverMonitor(const PicoPostureButtons & buttons, const std::string & posture_status)
-  : status_(buttonStatus(buttons) + "; posture=" + posture_status)
+  : status_("command=" + postureCommandText(buttons) + "; posture=" + posture_status)
   {
   }
 

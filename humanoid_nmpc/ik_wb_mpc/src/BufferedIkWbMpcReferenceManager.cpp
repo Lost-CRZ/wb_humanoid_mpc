@@ -8,6 +8,7 @@
 
 #include <humanoid_common_mpc/gait/MotionPhaseDefinition.h>
 #include <ocs2_core/misc/LoadData.h>
+#include <rclcpp/rclcpp.hpp>
 
 namespace ocs2::humanoid::ik_wb_mpc {
 namespace {
@@ -39,6 +40,11 @@ vector_t stateSegmentOrZero(const vector_t& state, Eigen::Index start, Eigen::In
   return output;
 }
 
+scalar_t wrappedAngleError(scalar_t lhs, scalar_t rhs) {
+  const scalar_t difference = lhs - rhs;
+  return std::atan2(std::sin(difference), std::cos(difference));
+}
+
 }  // namespace
 
 // ============================================================================
@@ -52,10 +58,14 @@ BufferedIkWbMpcReferenceManagerConfig BufferedIkWbMpcReferenceManagerConfig::loa
 
   loadData::loadCppDataType(infoFile, prefix + ".mpc_sample_hz", config.mpcSampleHz);
   loadData::loadCppDataType(infoFile, prefix + ".integrate_base_velocity", config.integrateBaseVelocity);
+  loadData::loadCppDataType(infoFile, prefix + ".print_tracking_metrics", config.printTrackingMetrics);
+  loadData::loadCppDataType(infoFile, prefix + ".tracking_print_period", config.trackingPrintPeriod);
 
   if (verbose) {
     std::cerr << "[BufferedIkWbMpcReferenceManager] mpc_sample_hz=" << config.mpcSampleHz
-              << " integrate_base_velocity=" << config.integrateBaseVelocity << std::endl;
+              << " integrate_base_velocity=" << config.integrateBaseVelocity
+              << " print_tracking_metrics=" << config.printTrackingMetrics
+              << " tracking_print_period=" << config.trackingPrintPeriod << std::endl;
   }
 
   config.validate();
@@ -65,6 +75,9 @@ BufferedIkWbMpcReferenceManagerConfig BufferedIkWbMpcReferenceManagerConfig::loa
 void BufferedIkWbMpcReferenceManagerConfig::validate() const {
   if (mpcSampleHz <= 0.0) {
     throw std::runtime_error("BufferedIkWbMpcReferenceManagerConfig mpcSampleHz must be positive");
+  }
+  if (trackingPrintPeriod <= 0.0) {
+    throw std::runtime_error("BufferedIkWbMpcReferenceManagerConfig trackingPrintPeriod must be positive");
   }
 }
 
@@ -107,6 +120,7 @@ void BufferedIkWbMpcReferenceManager::modifyReferences(scalar_t initTime,
   modeSchedule_ = modeSchedule;
 
   targetTrajectories = makeTargetTrajectories(initTime, horizon, initState, ikTrajectory);
+  printTrackingMetric(initTime, computeTrackingMetric(initState, targetTrajectories, ikTrajectory));
 
   previousGroundHeightEstimate_ = 0.0;
   swingTrajectoryPtr_->update(modeSchedule, 0.0);
@@ -173,6 +187,68 @@ TargetTrajectories BufferedIkWbMpcReferenceManager::makeTargetTrajectories(scala
   }
 
   return TargetTrajectories(ikTrajectory.timeTrajectory, std::move(stateTrajectory), std::move(inputTrajectory));
+}
+
+// ============================================================================
+// Reference Tracking Monitor
+// ============================================================================
+
+BufferedIkWbMpcReferenceManager::ReferenceTrackingMetric BufferedIkWbMpcReferenceManager::computeTrackingMetric(
+    const vector_t& initState,
+    const TargetTrajectories& targetTrajectories,
+    const FullIkReferenceTrajectory& ikTrajectory) const {
+  ReferenceTrackingMetric metric;
+  metric.sampleCount = ikTrajectory.timeTrajectory.size();
+
+  if (targetTrajectories.stateTrajectory.empty()) {
+    return metric;
+  }
+
+  const Eigen::Index jointDim = static_cast<Eigen::Index>(mpcRobotModelPtr_->getJointDim());
+  const vector_t& targetState = targetTrajectories.stateTrajectory.front();
+  const vector6_t initialBasePose = mpcRobotModelPtr_->getBasePose(initState);
+  const vector6_t targetBasePose = stateSegmentOrZero(targetState, 0, 6);
+
+  metric.basePositionError = (targetBasePose.head<3>() - initialBasePose.head<3>()).norm();
+  metric.yawError = std::abs(wrappedAngleError(targetBasePose(3), initialBasePose(3)));
+
+  const vector_t initialQ = stateSegmentOrZero(initState, 6, jointDim);
+  const vector_t targetQ = stateSegmentOrZero(targetState, 6, jointDim);
+  if (jointDim > 0) {
+    metric.jointRmse = std::sqrt((targetQ - initialQ).squaredNorm() / static_cast<scalar_t>(jointDim));
+  }
+
+  if (!ikTrajectory.baseVelocityCommands.empty()) {
+    const vector4_t& command = ikTrajectory.baseVelocityCommands.front();
+    metric.velocityCommandNorm = std::sqrt(command(0) * command(0) + command(1) * command(1) + command(3) * command(3));
+  }
+
+  size_t validCount = 0;
+  for (bool valid : ikTrajectory.validSamples) {
+    if (valid) {
+      ++validCount;
+    }
+  }
+  if (!ikTrajectory.validSamples.empty()) {
+    metric.validSampleRatio = static_cast<scalar_t>(validCount) / static_cast<scalar_t>(ikTrajectory.validSamples.size());
+  }
+
+  return metric;
+}
+
+void BufferedIkWbMpcReferenceManager::printTrackingMetric(scalar_t initTime, const ReferenceTrackingMetric& metric) const {
+  if (!config_.printTrackingMetrics) {
+    return;
+  }
+  if (initTime - lastTrackingPrintTime_ < config_.trackingPrintPeriod) {
+    return;
+  }
+
+  lastTrackingPrintTime_ = initTime;
+  RCLCPP_INFO(rclcpp::get_logger("buffered_ik_wb_mpc_reference_manager"),
+              "mpc reference tracking: base_pos_err=%.4f yaw_err=%.4f joint_rmse=%.4f cmd_norm=%.4f ik_valid=%.0f%% samples=%zu",
+              metric.basePositionError, metric.yawError, metric.jointRmse, metric.velocityCommandNorm, 100.0 * metric.validSampleRatio,
+              metric.sampleCount);
 }
 
 vector6_t BufferedIkWbMpcReferenceManager::integrateBasePose(const vector6_t& initialPose,

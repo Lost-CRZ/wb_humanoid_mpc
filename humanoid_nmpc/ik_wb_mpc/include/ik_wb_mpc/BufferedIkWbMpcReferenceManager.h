@@ -31,6 +31,8 @@ namespace ocs2::humanoid::ik_wb_mpc {
 struct BufferedIkWbMpcReferenceManagerConfig {
   scalar_t mpcSampleHz = 60.0;
   bool integrateBaseVelocity = true;
+  bool printTrackingMetrics = true;
+  scalar_t trackingPrintPeriod = 1.0;
 
   static BufferedIkWbMpcReferenceManagerConfig loadConfig(const std::string& infoFile,
                                                           const std::string& prefix,
@@ -56,11 +58,24 @@ class BufferedIkWbMpcReferenceManager final : public SwitchedModelReferenceManag
                         ModeSchedule& modeSchedule) override;
 
  private:
+  struct ReferenceTrackingMetric {
+    scalar_t basePositionError = 0.0;
+    scalar_t yawError = 0.0;
+    scalar_t jointRmse = 0.0;
+    scalar_t velocityCommandNorm = 0.0;
+    scalar_t validSampleRatio = 0.0;
+    size_t sampleCount = 0;
+  };
+
   ModeSchedule makeAllStanceSchedule(scalar_t initTime, scalar_t finalTime) const;
   TargetTrajectories makeTargetTrajectories(scalar_t initTime,
                                             scalar_t horizon,
                                             const vector_t& initState,
                                             const FullIkReferenceTrajectory& ikTrajectory) const;
+  ReferenceTrackingMetric computeTrackingMetric(const vector_t& initState,
+                                                const TargetTrajectories& targetTrajectories,
+                                                const FullIkReferenceTrajectory& ikTrajectory) const;
+  void printTrackingMetric(scalar_t initTime, const ReferenceTrackingMetric& metric) const;
   vector6_t integrateBasePose(const vector6_t& initialPose,
                               const scalar_array_t& times,
                               const std::vector<vector4_t>& velocityCommands,
@@ -72,6 +87,7 @@ class BufferedIkWbMpcReferenceManager final : public SwitchedModelReferenceManag
 
   std::shared_ptr<FullIkBufferedReference> fullIkReferencePtr_;
   BufferedIkWbMpcReferenceManagerConfig config_;
+  mutable scalar_t lastTrackingPrintTime_ = -1.0e9;
 };
 
 }  // namespace ocs2::humanoid::ik_wb_mpc

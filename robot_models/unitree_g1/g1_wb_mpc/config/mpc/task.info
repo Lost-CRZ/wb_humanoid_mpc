@@ -36,6 +36,14 @@ model_settings
     [3] "right_wrist_roll_joint"
     [4] "right_wrist_pitch_joint"
     [5] "right_wrist_yaw_joint"
+    [6] "left_F_turn_joint"
+    [7] "left_F_wheel_joint"
+    [8] "left_R_turn_joint"
+    [9] "left_R_wheel_joint"
+    [10] "right_F_turn_joint"
+    [11] "right_F_wheel_joint"
+    [12] "right_R_turn_joint"
+    [13] "right_R_wheel_joint"
   }
 
   ; Pinocchio Frame names for the contact frames
@@ -386,8 +394,8 @@ task_space_foot_cost_weights
   orientation_x       10000.0
   orientation_y       10000.0
   orientation_z       0.0
-  lin_velocity_x      50.0
-  lin_velocity_y      50.0
+  lin_velocity_x      100.0
+  lin_velocity_y      100.0
   lin_velocity_z      0.0
   ang_velocity_x      100.0
   ang_velocity_y      100.0
@@ -405,7 +413,7 @@ contacts
   contact_frame_translation
   {
    ;; Translation vector from parent joint to contact frame ;;
-   x  0.035
+   x  0.039
    y  0.0
    z  -0.035    
   }
@@ -468,12 +476,17 @@ ik_reference
   stale_timeout             0.25
   hold_on_stale             true
   integrate_base_velocity   true
+  print_tracking_metrics    true
+  tracking_print_period     1.0
 }
 
 sliding_wheel_contact
 {
   enabled                   true
-  wheel_height_offset       0.0
+  ; Current MPC uses the synthetic G1 foot contact frame. Keep that frame
+  ; above ground by the ULH wheel-bottom offset instead of putting the old
+  ; foot sole directly on the ground.
+  wheel_height_offset       0.0584
   z_gain_scale              1.0
   roll_pitch_gain_scale     1.0
 }
