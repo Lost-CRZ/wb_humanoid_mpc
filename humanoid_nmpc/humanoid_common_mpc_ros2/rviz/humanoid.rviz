@@ -12,6 +12,8 @@ Panels:
         - /TF1/Frames1
         - /Cartesian Markers1
         - /Cartesian Markers1/Namespaces1
+        - /Pico IK Targets1
+        - /Pico IK Targets1/Namespaces1
         - /OptimizedStateTrajectory1
         - /Terminal Target RobotModel1
         - /CollisionMarkerArray1
@@ -292,6 +294,20 @@ Visualization Manager:
         History Policy: Keep Last
         Reliability Policy: Reliable
         Value: /cartesian_markers
+      Value: true
+    - Class: rviz_default_plugins/MarkerArray
+      Enabled: true
+      Name: Pico IK Targets
+      Namespaces:
+        pico_elbow_target: true
+        pico_hand_axis: true
+        pico_hand_target: true
+      Topic:
+        Depth: 5
+        Durability Policy: Volatile
+        History Policy: Keep Last
+        Reliability Policy: Reliable
+        Value: /full_ik/pico_target_markers
       Value: true
     - Class: rviz_default_plugins/MarkerArray
       Enabled: true

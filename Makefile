@@ -220,6 +220,12 @@ launch-wb-g1-ik-sqp:
 	source install/setup.bash && \
 	ros2 launch g1_wb_mpc ik_sqp.launch.py $(ARGS)
 
+launch-wb-g1-full-ik-sliding-sqp:
+	cd ${build_dir} && \
+	source ${ros_source_file} && \
+	source install/setup.bash && \
+	ros2 launch g1_wb_mpc full_ik_sliding_sqp.launch.py $(ARGS)
+
 launch-wb-g1-ik-sim:
 	cd ${build_dir} && \
 	source ${ros_source_file} && \

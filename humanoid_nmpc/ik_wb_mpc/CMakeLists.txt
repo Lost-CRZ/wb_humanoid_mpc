@@ -17,6 +17,7 @@ find_package(Boost REQUIRED COMPONENTS
   log_setup)
 find_package(Eigen3 REQUIRED)
 find_package(geometry_msgs REQUIRED)
+find_package(full_ik_solver REQUIRED)
 find_package(humanoid_common_mpc REQUIRED)
 find_package(humanoid_wb_mpc REQUIRED)
 find_package(ocs2_core REQUIRED)
@@ -27,6 +28,8 @@ find_package(tf2 REQUIRED)
 find_package(tf2_ros REQUIRED)
 
 add_library(${PROJECT_NAME}
+  src/BufferedIkWbMpcReferenceManager.cpp
+  src/FullIkBufferedReference.cpp
   src/IkWbMpcReferenceManager.cpp
   src/PlacoWholeBodyIkReference.cpp)
 
@@ -36,6 +39,7 @@ target_include_directories(${PROJECT_NAME} PUBLIC
 
 ament_target_dependencies(${PROJECT_NAME}
   Boost
+  full_ik_solver
   geometry_msgs
   humanoid_common_mpc
   humanoid_wb_mpc
@@ -48,6 +52,7 @@ ament_target_dependencies(${PROJECT_NAME}
 
 target_link_libraries(${PROJECT_NAME}
   Eigen3::Eigen
+  full_ik_solver::full_ik_solver_core
   placo_arm_ik::placo_arm_ik_solver)
 
 install(TARGETS ${PROJECT_NAME}
@@ -67,6 +72,7 @@ ament_export_libraries(${PROJECT_NAME})
 ament_export_targets(export_${PROJECT_NAME} HAS_LIBRARY_TARGET)
 ament_export_dependencies(
   Boost
+  full_ik_solver
   geometry_msgs
   humanoid_common_mpc
   humanoid_wb_mpc

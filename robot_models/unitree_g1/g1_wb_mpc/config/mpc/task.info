@@ -458,3 +458,22 @@ collision_constraint
     mu                     1500
     delta                  0.04        
   }
+
+ik_reference
+{
+  pico_input_hz              50.0
+  ik_solver_hz              100.0
+  mpc_sample_hz             60.0
+  buffer_duration           2.0
+  stale_timeout             0.25
+  hold_on_stale             true
+  integrate_base_velocity   true
+}
+
+sliding_wheel_contact
+{
+  enabled                   true
+  wheel_height_offset       0.0
+  z_gain_scale              1.0
+  roll_pitch_gain_scale     1.0
+}

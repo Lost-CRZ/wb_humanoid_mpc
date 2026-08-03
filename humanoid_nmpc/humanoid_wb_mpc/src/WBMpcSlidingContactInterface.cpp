@@ -1,0 +1,316 @@
+#include "humanoid_wb_mpc/WBMpcSlidingContactInterface.h"
+
+#include <iostream>
+#include <stdexcept>
+#include <string>
+#include <utility>
+
+#include <pinocchio/fwd.hpp>
+
+#include <boost/filesystem/operations.hpp>
+#include <boost/filesystem/path.hpp>
+#include <boost/property_tree/info_parser.hpp>
+#include <boost/property_tree/ptree.hpp>
+
+#include <ocs2_core/misc/LoadData.h>
+#include <ocs2_core/misc/Numerics.h>
+#include <ocs2_core/soft_constraint/StateInputSoftConstraint.h>
+#include <ocs2_pinocchio_interface/PinocchioEndEffectorKinematicsCppAd.h>
+
+#include <humanoid_common_mpc/HumanoidCostConstraintFactory.h>
+#include <humanoid_common_mpc/initialization/WeightCompInitializer.h>
+#include <humanoid_common_mpc/pinocchio_model/createPinocchioModel.h>
+
+#include "humanoid_wb_mpc/WBMpcPreComputation.h"
+#include "humanoid_wb_mpc/constraint/EndEffectorDynamicsAccelerationsConstraint.h"
+#include "humanoid_wb_mpc/constraint/JointMimicDynamicsConstraint.h"
+#include "humanoid_wb_mpc/constraint/SwingLegVerticalConstraintCppAd.h"
+#include "humanoid_wb_mpc/constraint/ZeroAccelerationConstraintCppAd.h"
+#include "humanoid_wb_mpc/cost/EndEffectorDynamicsFootCost.h"
+#include "humanoid_wb_mpc/cost/JointTorqueCostCppAd.h"
+#include "humanoid_wb_mpc/dynamics/WBAccelDynamicsAD.h"
+#include "humanoid_wb_mpc/end_effector/PinocchioEndEffectorDynamicsCppAd.h"
+
+namespace ocs2::humanoid {
+
+// ============================================================================
+// Construction
+// ============================================================================
+
+WBMpcSlidingContactInterface::WBMpcSlidingContactInterface(const std::string& taskFile,
+                                                           const std::string& urdfFile,
+                                                           const std::string& referenceFile,
+                                                           bool setupOCP)
+    : taskFile_(taskFile),
+      urdfFile_(urdfFile),
+      referenceFile_(referenceFile),
+      modelSettings_(taskFile, urdfFile, "wb_mpc_", "true") {
+  const boost::filesystem::path taskFilePath(taskFile);
+  const boost::filesystem::path urdfFilePath(urdfFile);
+  const boost::filesystem::path referenceFilePath(referenceFile);
+
+  if (!boost::filesystem::exists(taskFilePath)) {
+    throw std::invalid_argument("[WBMpcSlidingContactInterface] Task file not found: " + taskFilePath.string());
+  }
+  if (!boost::filesystem::exists(urdfFilePath)) {
+    throw std::invalid_argument("[WBMpcSlidingContactInterface] URDF file not found: " + urdfFilePath.string());
+  }
+  if (!boost::filesystem::exists(referenceFilePath)) {
+    throw std::invalid_argument("[WBMpcSlidingContactInterface] targetCommand file not found: " + referenceFilePath.string());
+  }
+
+  std::cerr << "[WBMpcSlidingContactInterface] Loading task file: " << taskFilePath << std::endl;
+  std::cerr << "[WBMpcSlidingContactInterface] Loading Pinocchio model from: " << urdfFilePath << std::endl;
+  std::cerr << "[WBMpcSlidingContactInterface] Loading target command settings from: " << referenceFilePath << std::endl;
+
+  loadData::loadCppDataType(taskFile, "interface.verbose", verbose_);
+
+  ddpSettings_ = ddp::loadSettings(taskFile, "ddp", verbose_);
+  mpcSettings_ = mpc::loadSettings(taskFile, "mpc", verbose_);
+  rolloutSettings_ = rollout::loadSettings(taskFile, "rollout", verbose_);
+  sqpSettings_ = sqp::loadSettings(taskFile, "multiple_shooting", verbose_);
+  slidingContactConfig_ = loadSlidingContactConfig();
+
+  pinocchioInterfacePtr_.reset(new PinocchioInterface(createCustomPinocchioInterface(taskFile, urdfFile, modelSettings_)));
+  mpcRobotModelPtr_.reset(new WBAccelMpcRobotModel<scalar_t>(modelSettings_));
+  mpcRobotModelADPtr_.reset(new WBAccelMpcRobotModel<ad_scalar_t>(modelSettings_));
+
+  std::unique_ptr<SwingTrajectoryPlanner> swingTrajectoryPlanner(
+      new SwingTrajectoryPlanner(loadSwingTrajectorySettings(taskFile, "swing_trajectory_config", verbose_), N_CONTACTS));
+
+  referenceManagerPtr_ =
+      std::make_shared<SwitchedModelReferenceManager>(GaitSchedule::loadGaitSchedule(referenceFile, modelSettings_, verbose_),
+                                                      std::move(swingTrajectoryPlanner), *pinocchioInterfacePtr_, *mpcRobotModelPtr_);
+  referenceManagerPtr_->setArmSwingReferenceActive(true);
+
+  initialState_.setZero(mpcRobotModelPtr_->getStateDim());
+  loadData::loadEigenMatrix(taskFile, "initialState", initialState_);
+
+  if (setupOCP) {
+    setupOptimalControlProblem();
+  }
+}
+
+void WBMpcSlidingContactInterface::setSwitchedModelReferenceManager(std::shared_ptr<SwitchedModelReferenceManager> referenceManagerPtr) {
+  if (problemPtr_ != nullptr) {
+    throw std::runtime_error("setSwitchedModelReferenceManager must be called before setupOptimalControlProblem()");
+  }
+  if (referenceManagerPtr == nullptr) {
+    throw std::invalid_argument("referenceManagerPtr must not be null");
+  }
+  referenceManagerPtr_ = std::move(referenceManagerPtr);
+}
+
+// ============================================================================
+// OCP Assembly
+// ============================================================================
+
+void WBMpcSlidingContactInterface::setupOptimalControlProblem() {
+  HumanoidCostConstraintFactory factory =
+      HumanoidCostConstraintFactory(taskFile_, referenceFile_, *referenceManagerPtr_, *pinocchioInterfacePtr_, *mpcRobotModelPtr_,
+                                    *mpcRobotModelADPtr_, modelSettings_, verbose_);
+
+  problemPtr_.reset(new OptimalControlProblem);
+
+  std::unique_ptr<SystemDynamicsBase> dynamicsPtr;
+  dynamicsPtr.reset(new WBAccelDynamicsAD(*pinocchioInterfacePtr_, *mpcRobotModelADPtr_, "dynamics", modelSettings_));
+  problemPtr_->dynamicsPtr = std::move(dynamicsPtr);
+
+  problemPtr_->costPtr->add("stateInputQuadraticCost", factory.getStateInputQuadraticCost());
+  problemPtr_->finalCostPtr->add("terminalCost", factory.getTerminalCost());
+
+  problemPtr_->stateSoftConstraintPtr->add("jointLimits", factory.getJointLimitsConstraint());
+  problemPtr_->stateSoftConstraintPtr->add("FootCollisionSoftConstraint", factory.getFootCollisionConstraint());
+
+  const EndEffectorDynamicsWeights footTrackingCostWeights =
+      EndEffectorDynamicsWeights::getWeights(taskFile_, "task_space_foot_cost_weights.", verbose_);
+
+  boost::property_tree::ptree pt;
+  boost::property_tree::read_info(taskFile_, pt);
+  const bool hasMimicJoints = loadData::containsPtreeValueFind(pt, "mimicJoints");
+
+  for (size_t contactIndex = 0; contactIndex < N_CONTACTS; ++contactIndex) {
+    const std::string& footName = modelSettings_.contactNames[contactIndex];
+
+    std::unique_ptr<EndEffectorDynamics<scalar_t>> eeDynamicsPtr;
+    eeDynamicsPtr.reset(new PinocchioEndEffectorDynamicsCppAd(*pinocchioInterfacePtr_, *mpcRobotModelADPtr_, {footName}, footName,
+                                                              modelSettings_.modelFolderCppAd, modelSettings_.recompileLibrariesCppAd,
+                                                              modelSettings_.verboseCppAd));
+
+    problemPtr_->softConstraintPtr->add(footName + "_frictionForceCone", factory.getFrictionForceConeConstraint(contactIndex));
+    problemPtr_->softConstraintPtr->add(footName + "_contactMomentXY",
+                                        factory.getContactMomentXYConstraint(contactIndex, footName + "_contact_moment_XY_constraint"));
+    problemPtr_->equalityConstraintPtr->add(footName + "_zeroWrench", factory.getZeroWrenchConstraint(contactIndex));
+    problemPtr_->equalityConstraintPtr->add(footName + "_slidingContact", getSlidingStanceFootConstraint(*eeDynamicsPtr, contactIndex));
+    problemPtr_->equalityConstraintPtr->add(footName + "_normalVelocity", getNormalVelocityConstraint(*eeDynamicsPtr, contactIndex));
+
+    if (hasMimicJoints) {
+      problemPtr_->equalityConstraintPtr->add(footName + "_kneeJointMimic", getJointMimicConstraint(contactIndex));
+    }
+
+    const std::string footTrackingCostName = footName + "_TaskSpaceTrackingCost";
+    problemPtr_->costPtr->add(footTrackingCostName, std::unique_ptr<StateInputCost>(new EndEffectorDynamicsFootCost(
+                                                        *referenceManagerPtr_, footTrackingCostWeights, *pinocchioInterfacePtr_,
+                                                        *eeDynamicsPtr, *mpcRobotModelADPtr_, contactIndex, footTrackingCostName,
+                                                        modelSettings_)));
+  }
+
+  problemPtr_->preComputationPtr.reset(
+      new WBMpcPreComputation(*pinocchioInterfacePtr_, *referenceManagerPtr_->getSwingTrajectoryPlanner(), *mpcRobotModelPtr_));
+
+  rolloutPtr_.reset(new TimeTriggeredRollout(*problemPtr_->dynamicsPtr, rolloutSettings_));
+  initializerPtr_.reset(new WeightCompInitializer(*pinocchioInterfacePtr_, *referenceManagerPtr_, *mpcRobotModelPtr_));
+}
+
+// ============================================================================
+// Sliding Contact Constraint
+// ============================================================================
+
+WBMpcSlidingContactInterface::SlidingContactConfig WBMpcSlidingContactInterface::loadSlidingContactConfig() const {
+  SlidingContactConfig config;
+
+  boost::property_tree::ptree pt;
+  boost::property_tree::read_info(taskFile_, pt);
+  const std::string prefix = "sliding_wheel_contact.";
+
+  if (loadData::containsPtreeValueFind(pt, prefix + "enabled")) {
+    loadData::loadPtreeValue(pt, config.enabled, prefix + "enabled", verbose_);
+  }
+  if (loadData::containsPtreeValueFind(pt, prefix + "wheel_height_offset")) {
+    loadData::loadPtreeValue(pt, config.wheelHeightOffset, prefix + "wheel_height_offset", verbose_);
+  }
+  if (loadData::containsPtreeValueFind(pt, prefix + "roll_pitch_gain_scale")) {
+    loadData::loadPtreeValue(pt, config.rollPitchGainScale, prefix + "roll_pitch_gain_scale", verbose_);
+  }
+  if (loadData::containsPtreeValueFind(pt, prefix + "z_gain_scale")) {
+    loadData::loadPtreeValue(pt, config.zGainScale, prefix + "z_gain_scale", verbose_);
+  }
+
+  if (config.zGainScale < 0.0 || config.rollPitchGainScale < 0.0) {
+    throw std::runtime_error("sliding_wheel_contact gain scales must be non-negative");
+  }
+
+  if (verbose_) {
+    std::cerr << "[WBMpcSlidingContactInterface] sliding_contact_enabled=" << config.enabled
+              << " wheel_height_offset=" << config.wheelHeightOffset << " z_gain_scale=" << config.zGainScale
+              << " roll_pitch_gain_scale=" << config.rollPitchGainScale << std::endl;
+  }
+
+  return config;
+}
+
+std::unique_ptr<StateInputConstraint> WBMpcSlidingContactInterface::getSlidingStanceFootConstraint(
+    const EndEffectorDynamics<scalar_t>& eeDynamics,
+    size_t contactPointIndex) const {
+  if (!slidingContactConfig_.enabled) {
+    return getLockedStanceFootConstraint(eeDynamics, contactPointIndex);
+  }
+
+  const ModelSettings::FootConstraintConfig& footCfg = modelSettings_.footConstraintConfig;
+
+  EndEffectorDynamicsAccelerationsConstraint::Config config;
+  config.b.setZero(6);
+  config.Ax.setZero(6, 6);
+  config.Av.setZero(6, 6);
+  config.Aa.setZero(6, 6);
+
+  const scalar_t zGain = footCfg.positionErrorGain_z * slidingContactConfig_.zGainScale;
+  if (!numerics::almost_eq(zGain, 0.0)) {
+    config.b(2) = -zGain * slidingContactConfig_.wheelHeightOffset;
+    config.Ax(2, 2) = zGain;
+  }
+
+  const scalar_t rollPitchGain = footCfg.orientationErrorGain * slidingContactConfig_.rollPitchGainScale;
+  if (!numerics::almost_eq(rollPitchGain, 0.0)) {
+    config.Ax(3, 3) = rollPitchGain;
+    config.Ax(4, 4) = rollPitchGain;
+  }
+
+  config.Av(2, 2) = footCfg.linearVelocityErrorGain_z;
+  config.Av(3, 3) = footCfg.angularVelocityErrorGain;
+  config.Av(4, 4) = footCfg.angularVelocityErrorGain;
+  config.Aa(2, 2) = footCfg.linearAccelerationErrorGain_z;
+  config.Aa(3, 3) = footCfg.angularAccelerationErrorGain;
+  config.Aa(4, 4) = footCfg.angularAccelerationErrorGain;
+
+  return std::unique_ptr<StateInputConstraint>(
+      new ZeroAccelerationConstraintCppAd(*referenceManagerPtr_, eeDynamics, contactPointIndex, config));
+}
+
+std::unique_ptr<StateInputConstraint> WBMpcSlidingContactInterface::getLockedStanceFootConstraint(
+    const EndEffectorDynamics<scalar_t>& eeDynamics,
+    size_t contactPointIndex) const {
+  const ModelSettings::FootConstraintConfig& footCfg = modelSettings_.footConstraintConfig;
+
+  EndEffectorDynamicsAccelerationsConstraint::Config config;
+  config.b.setZero(6);
+  config.Ax.setZero(6, 6);
+  config.Av.setIdentity(6, 6);
+  config.Aa.setIdentity(6, 6);
+
+  if (!numerics::almost_eq(footCfg.positionErrorGain_z, 0.0)) {
+    config.Ax(2, 2) = footCfg.positionErrorGain_z;
+  }
+  if (!numerics::almost_eq(footCfg.orientationErrorGain, 0.0)) {
+    config.Ax.block(3, 3, 3, 3) = Eigen::MatrixXd::Identity(3, 3) * footCfg.orientationErrorGain;
+  }
+
+  config.Av.block(0, 0, 2, 2) = Eigen::MatrixXd::Identity(2, 2) * footCfg.linearVelocityErrorGain_xy;
+  config.Av(2, 2) = footCfg.linearVelocityErrorGain_z;
+  config.Av.block(3, 3, 3, 3) = Eigen::MatrixXd::Identity(3, 3) * footCfg.angularVelocityErrorGain;
+  config.Aa.block(0, 0, 2, 2) = Eigen::MatrixXd::Identity(2, 2) * footCfg.linearAccelerationErrorGain_xy;
+  config.Aa(2, 2) = footCfg.linearAccelerationErrorGain_z;
+  config.Aa.block(3, 3, 3, 3) = Eigen::MatrixXd::Identity(3, 3) * footCfg.angularAccelerationErrorGain;
+
+  return std::unique_ptr<StateInputConstraint>(
+      new ZeroAccelerationConstraintCppAd(*referenceManagerPtr_, eeDynamics, contactPointIndex, config));
+}
+
+// ============================================================================
+// Existing Constraint Helpers
+// ============================================================================
+
+std::unique_ptr<StateInputConstraint> WBMpcSlidingContactInterface::getNormalVelocityConstraint(
+    const EndEffectorDynamics<scalar_t>& eeDynamics,
+    size_t contactPointIndex) const {
+  return std::unique_ptr<StateInputConstraint>(new SwingLegVerticalConstraintCppAd(*referenceManagerPtr_, eeDynamics, contactPointIndex));
+}
+
+std::unique_ptr<StateInputConstraint> WBMpcSlidingContactInterface::getJointMimicConstraint(size_t mimicIndex) const {
+  boost::property_tree::ptree pt;
+  boost::property_tree::read_info(taskFile_, pt);
+
+  std::string prefix;
+  if (mimicIndex == 0) {
+    prefix = "mimicJoints.left_knee.";
+  } else if (mimicIndex == 1) {
+    prefix = "mimicJoints.right_knee.";
+  } else {
+    throw std::runtime_error("No mimic joint for index: " + std::to_string(mimicIndex));
+  }
+
+  std::string parentJointName;
+  std::string childJointName;
+  scalar_t multiplier = 1.0;
+  scalar_t positionGain = 0.0;
+  scalar_t velocityGain = 0.0;
+
+  loadData::loadPtreeValue(pt, parentJointName, prefix + "parentJointName", verbose_);
+  loadData::loadPtreeValue(pt, childJointName, prefix + "childJointName", verbose_);
+  loadData::loadPtreeValue(pt, multiplier, prefix + "multiplier", verbose_);
+  loadData::loadPtreeValue(pt, positionGain, prefix + "positionGain", verbose_);
+  loadData::loadPtreeValue(pt, velocityGain, prefix + "velocityGain", verbose_);
+
+  const JointMimicDynamicsConstraint::Config config(*mpcRobotModelPtr_, parentJointName, childJointName, multiplier, positionGain,
+                                                    velocityGain);
+  return std::unique_ptr<StateInputConstraint>(new JointMimicDynamicsConstraint(*mpcRobotModelPtr_, config));
+}
+
+std::unique_ptr<StateInputCost> WBMpcSlidingContactInterface::getJointTorqueCost(const std::string& taskFile) const {
+  vector_t jointTorqueWeights(mpcRobotModelPtr_->getJointDim());
+  loadData::loadEigenMatrix(taskFile, "joint_torque_weights", jointTorqueWeights);
+  return std::unique_ptr<StateInputCost>(
+      new JointTorqueCostCppAd(jointTorqueWeights, *pinocchioInterfacePtr_, *mpcRobotModelADPtr_, "jointTorqueCost", modelSettings_));
+}
+
+}  // namespace ocs2::humanoid

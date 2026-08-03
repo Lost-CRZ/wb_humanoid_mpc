@@ -88,6 +88,7 @@ add_library(${PROJECT_NAME}
   src/constraint/SwingLegVerticalConstraintCppAd.cpp
   src/constraint/JointMimicDynamicsConstraint.cpp
   src/WBMpcInterface.cpp
+  src/WBMpcSlidingContactInterface.cpp
   src/WBMpcPreComputation.cpp
   src/cost/EndEffectorDynamicsCostHelpers.cpp
   src/cost/EndEffectorDynamicsQuadraticCost.cpp

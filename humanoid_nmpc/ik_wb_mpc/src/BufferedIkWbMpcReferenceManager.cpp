@@ -1,0 +1,207 @@
+#include "ik_wb_mpc/BufferedIkWbMpcReferenceManager.h"
+
+#include <algorithm>
+#include <cmath>
+#include <iostream>
+#include <stdexcept>
+#include <utility>
+
+#include <humanoid_common_mpc/gait/MotionPhaseDefinition.h>
+#include <ocs2_core/misc/LoadData.h>
+
+namespace ocs2::humanoid::ik_wb_mpc {
+namespace {
+
+scalar_t checkedSampleDt(scalar_t hz) {
+  if (hz <= 0.0) {
+    throw std::runtime_error("BufferedIkWbMpcReferenceManager sample frequency must be positive");
+  }
+  return 1.0 / hz;
+}
+
+vector_t resizeOrZero(const vector_t& value, Eigen::Index expectedSize) {
+  vector_t output = vector_t::Zero(expectedSize);
+  const Eigen::Index copySize = std::min(value.size(), expectedSize);
+  if (copySize > 0) {
+    output.head(copySize) = value.head(copySize);
+  }
+  return output;
+}
+
+vector_t stateSegmentOrZero(const vector_t& state, Eigen::Index start, Eigen::Index size) {
+  vector_t output = vector_t::Zero(size);
+  if (start < 0 || start >= state.size() || size <= 0) {
+    return output;
+  }
+
+  const Eigen::Index copySize = std::min(size, state.size() - start);
+  output.head(copySize) = state.segment(start, copySize);
+  return output;
+}
+
+}  // namespace
+
+// ============================================================================
+// Configuration
+// ============================================================================
+
+BufferedIkWbMpcReferenceManagerConfig BufferedIkWbMpcReferenceManagerConfig::loadConfig(const std::string& infoFile,
+                                                                                        const std::string& prefix,
+                                                                                        bool verbose) {
+  BufferedIkWbMpcReferenceManagerConfig config;
+
+  loadData::loadCppDataType(infoFile, prefix + ".mpc_sample_hz", config.mpcSampleHz);
+  loadData::loadCppDataType(infoFile, prefix + ".integrate_base_velocity", config.integrateBaseVelocity);
+
+  if (verbose) {
+    std::cerr << "[BufferedIkWbMpcReferenceManager] mpc_sample_hz=" << config.mpcSampleHz
+              << " integrate_base_velocity=" << config.integrateBaseVelocity << std::endl;
+  }
+
+  config.validate();
+  return config;
+}
+
+void BufferedIkWbMpcReferenceManagerConfig::validate() const {
+  if (mpcSampleHz <= 0.0) {
+    throw std::runtime_error("BufferedIkWbMpcReferenceManagerConfig mpcSampleHz must be positive");
+  }
+}
+
+// ============================================================================
+// Lifecycle
+// ============================================================================
+
+BufferedIkWbMpcReferenceManager::BufferedIkWbMpcReferenceManager(std::shared_ptr<GaitSchedule> gaitSchedulePtr,
+                                                                 std::shared_ptr<SwingTrajectoryPlanner> swingTrajectoryPtr,
+                                                                 const PinocchioInterface& pinocchioInterface,
+                                                                 const MpcRobotModelBase<scalar_t>& mpcRobotModel,
+                                                                 std::shared_ptr<FullIkBufferedReference> fullIkReferencePtr,
+                                                                 BufferedIkWbMpcReferenceManagerConfig config)
+    : SwitchedModelReferenceManager(std::move(gaitSchedulePtr), std::move(swingTrajectoryPtr), pinocchioInterface, mpcRobotModel),
+      fullIkReferencePtr_(std::move(fullIkReferencePtr)),
+      config_(std::move(config)) {
+  if (fullIkReferencePtr_ == nullptr) {
+    throw std::invalid_argument("fullIkReferencePtr must not be null");
+  }
+  config_.validate();
+}
+
+// ============================================================================
+// OCS2 Reference Hook
+// ============================================================================
+
+void BufferedIkWbMpcReferenceManager::modifyReferences(scalar_t initTime,
+                                                       scalar_t finalTime,
+                                                       const vector_t& initState,
+                                                       size_t initMode,
+                                                       TargetTrajectories& targetTrajectories,
+                                                       ModeSchedule& modeSchedule) {
+  (void)initMode;
+
+  const scalar_t horizon = std::max(finalTime - initTime, static_cast<scalar_t>(1.0e-3));
+  const scalar_t sampleDt = checkedSampleDt(config_.mpcSampleHz);
+  const FullIkReferenceTrajectory ikTrajectory = fullIkReferencePtr_->sampleTrajectory(initTime, horizon, sampleDt);
+
+  modeSchedule = makeAllStanceSchedule(initTime, finalTime);
+  modeSchedule_ = modeSchedule;
+
+  targetTrajectories = makeTargetTrajectories(initTime, horizon, initState, ikTrajectory);
+
+  previousGroundHeightEstimate_ = 0.0;
+  swingTrajectoryPtr_->update(modeSchedule, 0.0);
+}
+
+// ============================================================================
+// Schedule Assembly
+// ============================================================================
+
+ModeSchedule BufferedIkWbMpcReferenceManager::makeAllStanceSchedule(scalar_t initTime, scalar_t finalTime) const {
+  const scalar_t horizon = std::max(finalTime - initTime, static_cast<scalar_t>(1.0e-3));
+  const scalar_t schedulePadding = std::max(horizon, static_cast<scalar_t>(1.0e-3));
+  return ModeSchedule({initTime - schedulePadding, finalTime + schedulePadding}, {STANCE, STANCE, STANCE});
+}
+
+// ============================================================================
+// Target Trajectory Assembly
+// ============================================================================
+
+TargetTrajectories BufferedIkWbMpcReferenceManager::makeTargetTrajectories(scalar_t initTime,
+                                                                           scalar_t horizon,
+                                                                           const vector_t& initState,
+                                                                           const FullIkReferenceTrajectory& ikTrajectory) const {
+  (void)initTime;
+  (void)horizon;
+
+  const Eigen::Index jointDim = static_cast<Eigen::Index>(mpcRobotModelPtr_->getJointDim());
+  const vector6_t initialBasePose = mpcRobotModelPtr_->getBasePose(initState);
+  const vector_t initialQ = stateSegmentOrZero(initState, 6, jointDim);
+  const vector_t initialDq = stateSegmentOrZero(initState, 12 + jointDim, jointDim);
+
+  vector_array_t stateTrajectory;
+  vector_array_t inputTrajectory;
+  stateTrajectory.reserve(ikTrajectory.timeTrajectory.size());
+  inputTrajectory.reserve(ikTrajectory.timeTrajectory.size());
+
+  for (size_t i = 0; i < ikTrajectory.timeTrajectory.size(); ++i) {
+    const bool sampleValid = i < ikTrajectory.validSamples.size() && ikTrajectory.validSamples[i];
+
+    vector6_t basePose = initialBasePose;
+    if (config_.integrateBaseVelocity) {
+      basePose = integrateBasePose(initialBasePose, ikTrajectory.timeTrajectory, ikTrajectory.baseVelocityCommands, i);
+    }
+    if (sampleValid && i < ikTrajectory.basePoseTrajectory.size()) {
+      basePose(2) = ikTrajectory.basePoseTrajectory[i](2);
+      basePose(4) = ikTrajectory.basePoseTrajectory[i](4);
+      basePose(5) = ikTrajectory.basePoseTrajectory[i](5);
+    }
+
+    vector6_t baseVelocity = vector6_t::Zero();
+    if (i < ikTrajectory.baseVelocityCommands.size()) {
+      const vector4_t& command = ikTrajectory.baseVelocityCommands[i];
+      const scalar_t yaw = basePose(3);
+      baseVelocity(0) = std::cos(yaw) * command(0) - std::sin(yaw) * command(1);
+      baseVelocity(1) = std::sin(yaw) * command(0) + std::cos(yaw) * command(1);
+      baseVelocity(3) = command(3);
+    }
+
+    const vector_t q = sampleValid && i < ikTrajectory.qTrajectory.size() ? resizeOrZero(ikTrajectory.qTrajectory[i], jointDim) : initialQ;
+    const vector_t dq = sampleValid && i < ikTrajectory.dqTrajectory.size() ? resizeOrZero(ikTrajectory.dqTrajectory[i], jointDim) : initialDq;
+
+    stateTrajectory.push_back(makeTargetState(basePose, baseVelocity, q, dq));
+    inputTrajectory.push_back(vector_t::Zero(mpcRobotModelPtr_->getInputDim()));
+  }
+
+  return TargetTrajectories(ikTrajectory.timeTrajectory, std::move(stateTrajectory), std::move(inputTrajectory));
+}
+
+vector6_t BufferedIkWbMpcReferenceManager::integrateBasePose(const vector6_t& initialPose,
+                                                             const scalar_array_t& times,
+                                                             const std::vector<vector4_t>& velocityCommands,
+                                                             size_t sampleIndex) const {
+  vector6_t pose = initialPose;
+  const size_t boundedIndex = std::min(sampleIndex, times.size() - 1);
+
+  for (size_t i = 1; i <= boundedIndex && i < velocityCommands.size(); ++i) {
+    const scalar_t dt = std::max(times[i] - times[i - 1], static_cast<scalar_t>(0.0));
+    const vector4_t& command = velocityCommands[i - 1];
+    const scalar_t yaw = pose(3);
+
+    pose(0) += (std::cos(yaw) * command(0) - std::sin(yaw) * command(1)) * dt;
+    pose(1) += (std::sin(yaw) * command(0) + std::cos(yaw) * command(1)) * dt;
+    pose(3) += command(3) * dt;
+  }
+
+  return pose;
+}
+
+vector_t BufferedIkWbMpcReferenceManager::makeTargetState(const vector6_t& basePose,
+                                                          const vector6_t& baseVelocity,
+                                                          const vector_t& q,
+                                                          const vector_t& dq) const {
+  vector_t targetState = vector_t::Zero(mpcRobotModelPtr_->getStateDim());
+  targetState << basePose, q, baseVelocity, dq;
+  return targetState;
+}
+
+}  // namespace ocs2::humanoid::ik_wb_mpc
