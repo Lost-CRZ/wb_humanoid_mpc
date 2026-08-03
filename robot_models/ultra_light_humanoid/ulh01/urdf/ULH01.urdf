@@ -1,0 +1,265 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- This URDF was automatically created by SolidWorks to URDF Exporter! Originally created by Stephen Brawner (brawner@gmail.com) 
+     Commit Version: 1.6.0-4-g7f85cfe  Build Version: 1.6.7995.38578
+     For more information, please see http://wiki.ros.org/sw_urdf_exporter -->
+<robot
+  name="ULH01">
+  <link
+    name="base_link">
+    <inertial>
+      <origin
+        xyz="9E-06 3.2E-05 -0.007861"
+        rpy="0 0 0" />
+      <mass
+        value="2.2848" />
+      <inertia
+        ixx="0.003991"
+        ixy="-5E-06"
+        ixz="1.9E-05"
+        iyy="0.066381"
+        iyz="0"
+        izz="0.064896" />
+    </inertial>
+    <visual>
+      <origin
+        xyz="0 0 0"
+        rpy="0 0 0" />
+      <geometry>
+        <mesh
+          filename="package://ulh01/meshes/base_link.STL" />
+      </geometry>
+      <material
+        name="">
+        <color
+          rgba="0.79216 0.81961 0.93333 1" />
+      </material>
+    </visual>
+    <collision>
+      <origin
+        xyz="0 0 0"
+        rpy="0 0 0" />
+      <geometry>
+        <mesh
+          filename="package://ulh01/meshes/base_link.STL" />
+      </geometry>
+    </collision>
+  </link>
+  <link
+    name="F_turn_link">
+    <inertial>
+      <origin
+        xyz="5.4E-05 0.005274 -0.059926"
+        rpy="0 0 0" />
+      <mass
+        value="0.548578" />
+      <inertia
+        ixx="0.000669"
+        ixy="-1E-06"
+        ixz="-1E-06"
+        iyy="0.000511"
+        iyz="1.6E-05"
+        izz="0.000392" />
+    </inertial>
+    <visual>
+      <origin
+        xyz="0 0 0"
+        rpy="0 0 0" />
+      <geometry>
+        <mesh
+          filename="package://ulh01/meshes/F_turn_link.STL" />
+      </geometry>
+      <material
+        name="">
+        <color
+          rgba="0.79216 0.81961 0.93333 1" />
+      </material>
+    </visual>
+    <collision>
+      <origin
+        xyz="0 0 0"
+        rpy="0 0 0" />
+      <geometry>
+        <mesh
+          filename="package://ulh01/meshes/F_turn_link.STL" />
+      </geometry>
+    </collision>
+  </link>
+  <joint
+    name="F_turn_joint"
+    type="continuous">
+    <origin
+      xyz="0.18492 0 -0.01"
+      rpy="0 0 0" />
+    <parent
+      link="base_link" />
+    <child
+      link="F_turn_link" />
+    <axis
+      xyz="0 0 1" />
+    <limit
+      effort="9.0"
+      velocity="11.519173063163" />
+  </joint>
+  <link
+    name="F_wheel_link">
+    <inertial>
+      <origin
+        xyz="0 0.002918 0"
+        rpy="0 0 0" />
+      <mass
+        value="0.507406" />
+      <inertia
+        ixx="0.000613"
+        ixy="0"
+        ixz="0"
+        iyy="0.000865"
+        iyz="0"
+        izz="0.000613" />
+    </inertial>
+    <visual>
+      <origin
+        xyz="0 0 0"
+        rpy="0 0 0" />
+      <geometry>
+        <mesh
+          filename="package://ulh01/meshes/F_wheel_link.STL" />
+      </geometry>
+      <material
+        name="">
+        <color
+          rgba="0.79216 0.81961 0.93333 1" />
+      </material>
+    </visual>
+    <collision>
+      <origin
+        xyz="0 0 0"
+        rpy="0 0 0" />
+      <geometry>
+        <mesh
+          filename="package://ulh01/meshes/F_wheel_link.STL" />
+      </geometry>
+    </collision>
+  </link>
+  <joint
+    name="F_wheel_joint"
+    type="continuous">
+    <origin
+      xyz="0 0 -0.0715"
+      rpy="0 0 0" />
+    <parent
+      link="F_turn_link" />
+    <child
+      link="F_wheel_link" />
+    <axis
+      xyz="0 1 0" />
+  </joint>
+  <link
+    name="R_turn_link">
+    <inertial>
+      <origin
+        xyz="5.4E-05 0.005274 -0.059926"
+        rpy="0 0 0" />
+      <mass
+        value="0.548578" />
+      <inertia
+        ixx="0.000669"
+        ixy="-1E-06"
+        ixz="-1E-06"
+        iyy="0.000511"
+        iyz="1.6E-05"
+        izz="0.000392" />
+    </inertial>
+    <visual>
+      <origin
+        xyz="0 0 0"
+        rpy="0 0 0" />
+      <geometry>
+        <mesh
+          filename="package://ulh01/meshes/R_turn_link.STL" />
+      </geometry>
+      <material
+        name="">
+        <color
+          rgba="1 1 1 1" />
+      </material>
+    </visual>
+    <collision>
+      <origin
+        xyz="0 0 0"
+        rpy="0 0 0" />
+      <geometry>
+        <mesh
+          filename="package://ulh01/meshes/R_turn_link.STL" />
+      </geometry>
+    </collision>
+  </link>
+  <joint
+    name="R_turn_joint"
+    type="continuous">
+    <origin
+      xyz="-0.18508 0 -0.01"
+      rpy="0 0 0" />
+    <parent
+      link="base_link" />
+    <child
+      link="R_turn_link" />
+    <axis
+      xyz="0 0 1" />
+    <limit
+      effort="9.0"
+      velocity="11.519173063163" />
+  </joint>
+  <link
+    name="R_wheel_link">
+    <inertial>
+      <origin
+        xyz="0 0.002918 0"
+        rpy="0 0 0" />
+      <mass
+        value="0.507406" />
+      <inertia
+        ixx="0.000613"
+        ixy="0"
+        ixz="0"
+        iyy="0.000865"
+        iyz="0"
+        izz="0.000613" />
+    </inertial>
+    <visual>
+      <origin
+        xyz="0 0 0"
+        rpy="0 0 0" />
+      <geometry>
+        <mesh
+          filename="package://ulh01/meshes/R_wheel_link.STL" />
+      </geometry>
+      <material
+        name="">
+        <color
+          rgba="0.79216 0.81961 0.93333 1" />
+      </material>
+    </visual>
+    <collision>
+      <origin
+        xyz="0 0 0"
+        rpy="0 0 0" />
+      <geometry>
+        <mesh
+          filename="package://ulh01/meshes/R_wheel_link.STL" />
+      </geometry>
+    </collision>
+  </link>
+  <joint
+    name="R_wheel_joint"
+    type="continuous">
+    <origin
+      xyz="0 0 -0.0715"
+      rpy="0 0 0" />
+    <parent
+      link="R_turn_link" />
+    <child
+      link="R_wheel_link" />
+    <axis
+      xyz="0 1 0" />
+  </joint>
+</robot>

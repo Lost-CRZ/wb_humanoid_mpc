@@ -1,0 +1,23 @@
+<?xml version="1.0"?>
+<robot xmlns:xacro="http://www.ros.org/wiki/xacro" name="wheel_g1">
+  <xacro:include filename="$(find g1_description)/urdf/g1_29dof.urdf"/>
+  <xacro:include filename="ulh01_unit.xacro"/>
+
+  <!-- Platform deck z=-0.076; foot sole z=-0.035409 in ankle-roll frame. -->
+  <xacro:arg name="left_mount_xyz" default="0.039 0 0.0406"/>
+  <xacro:arg name="left_mount_rpy" default="0 0 0"/>
+  <xacro:arg name="right_mount_xyz" default="0.039 0 0.0406"/>
+  <xacro:arg name="right_mount_rpy" default="0 0 0"/>
+
+  <xacro:ulh01_unit
+    prefix="left_"
+    parent="left_ankle_roll_link"
+    xyz="$(arg left_mount_xyz)"
+    rpy="$(arg left_mount_rpy)"/>
+
+  <xacro:ulh01_unit
+    prefix="right_"
+    parent="right_ankle_roll_link"
+    xyz="$(arg right_mount_xyz)"
+    rpy="$(arg right_mount_rpy)"/>
+</robot>

@@ -1,0 +1,7 @@
+/**:
+  ros__parameters:
+    controller_joint_names:
+      - F_turn_joint
+      - F_wheel_joint
+      - R_turn_joint
+      - R_wheel_joint
