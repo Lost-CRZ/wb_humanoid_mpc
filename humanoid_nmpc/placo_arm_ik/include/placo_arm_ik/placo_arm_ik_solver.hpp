@@ -37,6 +37,7 @@ public:
   PlacoArmIkSolver & operator=(const PlacoArmIkSolver &) = delete;
 
   const Eigen::Affine3d & targetPose() const;
+  Eigen::Affine3d currentEePose() const;
   void setTargetPose(const Eigen::Affine3d & target_pose);
   void setElbowTargetPosition(const Eigen::Vector3d & target_position);
   void setJointPositions(const std::vector<double> & positions);

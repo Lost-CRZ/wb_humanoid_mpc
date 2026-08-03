@@ -11,8 +11,10 @@
 
   <depend>ament_index_cpp</depend>
   <depend>geometry_msgs</depend>
+  <depend>humanoid_ik_common</depend>
   <depend>interactive_markers</depend>
   <depend>placo_vendor</depend>
+  <depend>rcl_interfaces</depend>
   <depend>rclcpp</depend>
   <depend>sensor_msgs</depend>
   <depend>tf2</depend>

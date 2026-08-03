@@ -12,9 +12,11 @@ find_package(ament_cmake REQUIRED)
 find_package(ament_index_cpp REQUIRED)
 find_package(Eigen3 REQUIRED)
 find_package(geometry_msgs REQUIRED)
-find_package(lower_posture_controller REQUIRED)
+find_package(humanoid_ik_common REQUIRED)
 find_package(placo_arm_ik REQUIRED)
+find_package(placo_leg_ik REQUIRED)
 find_package(placo_vendor REQUIRED)
+find_package(rcl_interfaces REQUIRED)
 find_package(rclcpp REQUIRED)
 find_package(sensor_msgs REQUIRED)
 find_package(std_msgs REQUIRED)
@@ -24,12 +26,17 @@ find_package(tf2_ros REQUIRED)
 find_package(visualization_msgs REQUIRED)
 
 add_executable(full_ik_solver_node
+  src/arm_ik_worker.cpp
+  src/full_ik_config_loader.cpp
+  src/posture_target_manager.cpp
+  src/full_ik_solver.cpp
+  src/full_ik_visualizer.cpp
   src/full_ik_solver_node.cpp)
 
 target_include_directories(full_ik_solver_node PRIVATE
   include
-  ${CMAKE_CURRENT_SOURCE_DIR}/../lower_posture_controller/include
-  ${CMAKE_CURRENT_SOURCE_DIR}/../placo_arm_ik/include)
+  ${CMAKE_CURRENT_SOURCE_DIR}/../placo_arm_ik/include
+  ${CMAKE_CURRENT_SOURCE_DIR}/../placo_leg_ik/include)
 
 target_compile_definitions(full_ik_solver_node PRIVATE
   BOOST_FUSION_INVOKE_MAX_ARITY=12
@@ -42,28 +49,32 @@ if(EXISTS "/opt/ros/jazzy/include/pinocchio/deprecated")
     /opt/ros/jazzy/include/pinocchio/deprecated)
 endif()
 
-find_library(LOWER_POSTURE_CONTROLLER_CORE_LIB
-  NAMES lower_posture_controller_core
-  PATHS "${lower_posture_controller_DIR}/../../../lib"
-  NO_DEFAULT_PATH)
-
 find_library(PLACO_ARM_IK_SOLVER_LIB
   NAMES placo_arm_ik_solver
   PATHS "${placo_arm_ik_DIR}/../../../lib"
   NO_DEFAULT_PATH)
 
-if(NOT LOWER_POSTURE_CONTROLLER_CORE_LIB)
-  message(FATAL_ERROR "Could not find lower_posture_controller_core library")
-endif()
-
 if(NOT PLACO_ARM_IK_SOLVER_LIB)
   message(FATAL_ERROR "Could not find placo_arm_ik_solver library")
+endif()
+
+find_library(PLACO_LEG_IK_SOLVER_LIB
+  NAMES placo_leg_ik_solver
+  PATHS "${placo_leg_ik_DIR}/../../../lib"
+  NO_DEFAULT_PATH)
+
+if(NOT PLACO_LEG_IK_SOLVER_LIB)
+  message(FATAL_ERROR "Could not find placo_leg_ik_solver library")
 endif()
 
 ament_target_dependencies(full_ik_solver_node
   ament_index_cpp
   geometry_msgs
+  humanoid_ik_common
+  placo_arm_ik
+  placo_leg_ik
   placo_vendor
+  rcl_interfaces
   rclcpp
   sensor_msgs
   std_msgs
@@ -74,8 +85,8 @@ ament_target_dependencies(full_ik_solver_node
 
 target_link_libraries(full_ik_solver_node
   Eigen3::Eigen
-  ${LOWER_POSTURE_CONTROLLER_CORE_LIB}
-  ${PLACO_ARM_IK_SOLVER_LIB})
+  ${PLACO_ARM_IK_SOLVER_LIB}
+  ${PLACO_LEG_IK_SOLVER_LIB})
 
 install(TARGETS full_ik_solver_node
   RUNTIME DESTINATION lib/${PROJECT_NAME})

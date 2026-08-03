@@ -11,9 +11,11 @@
 
   <depend>ament_index_cpp</depend>
   <depend>geometry_msgs</depend>
-  <depend>lower_posture_controller</depend>
+  <depend>humanoid_ik_common</depend>
   <depend>placo_arm_ik</depend>
+  <depend>placo_leg_ik</depend>
   <depend>placo_vendor</depend>
+  <depend>rcl_interfaces</depend>
   <depend>rclcpp</depend>
   <depend>sensor_msgs</depend>
   <depend>std_msgs</depend>

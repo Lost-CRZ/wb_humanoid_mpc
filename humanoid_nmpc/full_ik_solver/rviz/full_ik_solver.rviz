@@ -18,30 +18,17 @@ Visualization Manager:
       Enabled: true
       Name: G1 Robot
       Visual Enabled: true
-    - Class: rviz_default_plugins/Pose
-      Arrow Length: 0.060000000000000005
-      Head Length: 0.04000000000000001
-      Shaft Length: 0.16000000000000003
+    - Class: rviz_default_plugins/MarkerArray
       Enabled: true
-      Name: Base Target
+      Name: Hand Targets
+      Namespaces:
+        hand_targets: true
       Topic:
-        Value: /full_ik/base_target
-    - Class: rviz_default_plugins/Pose
-      Arrow Length: 0.060000000000000005
-      Head Length: 0.04000000000000001
-      Shaft Length: 0.16000000000000003
-      Enabled: true
-      Name: Left Hand Target
-      Topic:
-        Value: /full_ik/left_hand_target
-    - Class: rviz_default_plugins/Pose
-      Arrow Length: 0.060000000000000005
-      Head Length: 0.04000000000000001
-      Shaft Length: 0.16000000000000003
-      Enabled: true
-      Name: Right Hand Target
-      Topic:
-        Value: /full_ik/right_hand_target
+        Depth: 5
+        Durability Policy: Volatile
+        History Policy: Keep Last
+        Reliability Policy: Reliable
+        Value: /full_ik/hand_targets
     - Class: rviz_default_plugins/PointStamped
       Enabled: true
       Name: CoM
@@ -54,15 +41,15 @@ Visualization Manager:
         Value: /full_ik/support_polygon
     - Class: rviz_default_plugins/MarkerArray
       Enabled: true
-      Name: G1 XY Projection
+      Name: CoM Projection
       Namespaces:
-        g1_xy_projection: true
+        com_projection: true
       Topic:
         Depth: 5
         Durability Policy: Volatile
         History Policy: Keep Last
         Reliability Policy: Reliable
-        Value: /full_ik/g1_xy_projection
+        Value: /full_ik/com_projection
   Enabled: true
   Global Options:
     Fixed Frame: world

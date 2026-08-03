@@ -2,17 +2,22 @@
 
 ## Purpose
 
-`full_ik_solver` is the integrated runtime package for Pico-driven G1 IK. It combines hand tracking, lower posture control, floating-base visualization, CoM/support visualization, and full `/joint_states` output in one node.
+`full_ik_solver` is the integrated runtime package for Pico-driven G1 IK. It combines independent arm IK, independent leg IK, posture target management, floating-base TF output, CoM/support visualization, and full `/joint_states` output in one node.
 
 The package is intentionally not a monolithic whole-body MPC-style QP. Each IK component solves its own local task, then the integration layer checks full-body support feasibility.
 
 ## Architecture
 
 - `pico_tf_broadcaster` remains external and publishes Pico controller/head TFs, retargeted G1 hand targets, and `/pico/buttons`.
-- The lower posture solver owns pelvis height, lateral stance spacing, stance foot `z`, and flat-foot constraints.
-- The left and right arm solvers own their own wrist targets and optional elbow guide targets.
+- `PostureTargetManager` owns pelvis height commands, lateral stance spacing commands, stance foot `z`, and flat-foot target generation.
+- The left and right leg solvers run independently from the current base target to each stance foot target.
+- The left and right arm solvers run independently from their wrist targets and optional elbow guide targets.
 - The full IK node merges the independent solver outputs into one full G1 state.
 - The support filter evaluates full-body CoM against the stance support polygon and can reject lower-priority updates when they would move CoM outside support.
+- `FullIkConfigLoader` owns all YAML-backed ROS parameter loading and validation.
+- `ArmIkWorker` owns one PlaCo arm solver, one target buffer, one accepted joint state, and one internal solving thread.
+- `FullIkSolver` owns leg IK, posture targets, arm workers, and the full-body support filter. It samples accepted arm states; it does not run arm IK inline.
+- `FullIkSolverNode` is ROS glue only: subscriptions, TF lookup, timers, visualization, and node-level self-integration.
 
 ## Runtime Flow
 
@@ -21,13 +26,24 @@ The package is intentionally not a monolithic whole-body MPC-style QP. Each IK c
 3. Read retargeted hand target TFs:
    - `g1_left_hand_target`
    - `g1_right_hand_target`
-4. Run lower posture IK from button commands.
-5. Transform hand targets into the current torso frame and run independent left/right arm IK.
-6. Validate arm IK candidates before accepting them.
-7. Merge lower and arm joint outputs into a full 29-joint G1 state.
-8. Compute full-body CoM and support polygon.
-9. If support is valid, publish the candidate state.
-10. If support is invalid, hold lower-priority updates and publish a status warning.
+4. Submit the latest input snapshot to the solver thread.
+5. The solver thread updates posture targets from button commands.
+6. The solver thread runs independent left/right leg IK only when posture targets change.
+7. The solver thread transforms hand targets into the current torso frame and pushes them into independent arm workers.
+8. Arm workers continuously solve and reject bad candidates internally.
+9. The full solver samples the latest accepted arm states.
+10. Merge leg and arm joint outputs into a full 29-joint G1 state.
+11. Compute full-body CoM and support polygon.
+12. If support is valid, publish the candidate state.
+13. If support is invalid, hold lower-priority updates and publish a status warning.
+
+Button posture commands are level-triggered with repeat limited by `posture_commands.button_debounce_s`.
+Holding a button continues to generate commands at the debounce interval:
+
+- A increases stance spacing.
+- B decreases stance spacing.
+- X increases pelvis height.
+- Y decreases pelvis height.
 
 ## IK Failure Policy
 
@@ -40,6 +56,26 @@ Arm IK candidates are not trusted just because the solver returned joint values.
 - the full G1 end-effector pose remains too far from the requested target
 
 Rejected arm IK is replaced with the last accepted arm state, or with the current seed if no accepted state exists yet. The reverted state is the one published and passed to self-integration, so a failed IK update cannot become the next internal seed.
+
+Leg IK follows the same safety rule. A failed leg candidate, including an IK exception or a CoM-outside-support posture candidate, returns the last accepted pelvis, foot targets, and leg joint state. The rejected state is not integrated.
+
+Stance foot contact is checked in world frame before a posture command is accepted:
+
+- foot target z remains fixed at the last accepted stance contact height
+- foot target roll/pitch are flattened to zero
+- yaw is preserved so future wheel/contact sliding can still turn
+- after leg IK, solved foot world XY/z must match the stance targets within `posture_commands.stance_xy_tolerance` and `posture_commands.stance_z_tolerance`
+
+## Configuration
+
+All runtime parameters are loaded from `config/full_ik_solver.yaml` through `FullIkConfigLoader`.
+
+Important timing parameters:
+
+- `publish_rate_hz`: ROS node publish/update timer.
+- `solver_thread_hz`: internal full IK solving thread.
+- `leg_solver.hz`: Placo leg solver integration time step.
+- `arm_solver.hz`: Placo arm solver integration time step.
 
 ## Support Filter
 
@@ -82,12 +118,10 @@ Outputs:
 - `/joint_states`
 - dynamic TF `world -> pelvis`
 - `/full_ik/status`
-- `/full_ik/base_target`
-- `/full_ik/left_hand_target`
-- `/full_ik/right_hand_target`
+- `/full_ik/hand_targets`
 - `/full_ik/com`
 - `/full_ik/support_polygon`
-- `/full_ik/g1_xy_projection`
+- `/full_ik/com_projection`
 
 ## Run
 

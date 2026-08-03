@@ -124,6 +124,11 @@ const Eigen::Affine3d & PlacoArmIkSolver::targetPose() const
   return impl_->target_pose;
 }
 
+Eigen::Affine3d PlacoArmIkSolver::currentEePose() const
+{
+  return impl_->robot->get_T_world_frame(impl_->params.ee_frame);
+}
+
 void PlacoArmIkSolver::setTargetPose(const Eigen::Affine3d & target_pose)
 {
   impl_->target_pose = target_pose;

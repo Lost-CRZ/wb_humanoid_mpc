@@ -12,8 +12,10 @@ find_package(ament_cmake REQUIRED)
 find_package(ament_index_cpp REQUIRED)
 find_package(Eigen3 REQUIRED)
 find_package(geometry_msgs REQUIRED)
+find_package(humanoid_ik_common REQUIRED)
 find_package(interactive_markers REQUIRED)
 find_package(placo_vendor REQUIRED)
+find_package(rcl_interfaces REQUIRED)
 find_package(rclcpp REQUIRED)
 find_package(sensor_msgs REQUIRED)
 find_package(tf2 REQUIRED)
@@ -46,6 +48,7 @@ target_link_libraries(placo_arm_ik_solver
   Eigen3::Eigen)
 
 add_executable(placo_arm_ik_node
+  src/placo_arm_ik_config_loader.cpp
   src/placo_arm_ik_node.cpp)
 
 target_include_directories(placo_arm_ik_node PRIVATE
@@ -54,7 +57,9 @@ target_include_directories(placo_arm_ik_node PRIVATE
 ament_target_dependencies(placo_arm_ik_node
   ament_index_cpp
   geometry_msgs
+  humanoid_ik_common
   interactive_markers
+  rcl_interfaces
   rclcpp
   sensor_msgs
   tf2
@@ -81,5 +86,5 @@ install(DIRECTORY include/
   DESTINATION include)
 
 ament_export_targets(export_placo_arm_ik_solver HAS_LIBRARY_TARGET)
-ament_export_dependencies(placo_vendor)
+ament_export_dependencies(humanoid_ik_common placo_vendor rcl_interfaces rclcpp)
 ament_package()

@@ -70,6 +70,9 @@ struct PlacoLegIkSolver::Impl
     if (params.ee_frame.empty()) {
       throw std::runtime_error("robot.ee_frame must not be empty");
     }
+    if (params.anchor_contact_frame && params.contact_frame.empty()) {
+      throw std::runtime_error("robot.contact_frame must not be empty when anchor_contact_frame is true");
+    }
     if (params.use_knee_task && params.knee_frame.empty()) {
       throw std::runtime_error("robot.knee_frame must not be empty when target.use_knee is true");
     }
@@ -94,21 +97,34 @@ struct PlacoLegIkSolver::Impl
     robot = std::make_unique<RobotWrapper>(
       params.urdf_path, RobotWrapper::Flags::IGNORE_COLLISIONS, clean_urdf);
     robot->reset();
-    robot->set_velocity_limits(params.joint_velocity_limit);
+    if (params.enforce_velocity_limits) {
+      robot->set_velocity_limits(params.joint_velocity_limit);
+    }
     robot->update_kinematics();
+    if (params.anchor_contact_frame) {
+      contact_pose = Eigen::Affine3d::Identity();
+      robot->set_T_world_frame(params.contact_frame, contact_pose);
+      robot->update_kinematics();
+    }
 
     solver = std::make_unique<KinematicsSolver>(*robot);
     solver->dt = 1.0 / params.hz;
-    solver->mask_fbase(true);
+    solver->mask_fbase(!params.anchor_contact_frame);
     solver->enable_joint_limits(true);
-    solver->enable_velocity_limits(true);
+    solver->enable_velocity_limits(params.enforce_velocity_limits);
 
     target_pose = flattenFootOrientation(robot->get_T_world_frame(params.ee_frame));
     target_task = solver->add_frame_task(params.ee_frame, target_pose);
-    target_task.configure("foot_target", "soft", params.position_weight, params.orientation_weight);
-    flat_orientation_task = &solver->add_orientation_task(params.ee_frame, target_pose.rotation());
-    flat_orientation_task->configure("flat_foot_orientation", "hard", 1.0);
-    flat_orientation_task->mask.set_axises("xy", "task");
+    if (params.anchor_contact_frame) {
+      target_task.configure("upper_target", "hard", params.position_weight, params.orientation_weight);
+      contact_anchor_task = solver->add_frame_task(params.contact_frame, contact_pose);
+      contact_anchor_task.configure("contact_anchor", "hard", 1.0, 1.0);
+    } else {
+      target_task.configure("foot_target", "soft", params.position_weight, params.orientation_weight);
+      flat_orientation_task = &solver->add_orientation_task(params.ee_frame, target_pose.rotation());
+      flat_orientation_task->configure("flat_foot_orientation", "hard", 1.0);
+      flat_orientation_task->mask.set_axises("xy", "task");
+    }
     if (params.use_knee_task) {
       knee_target_position = robot->get_T_world_frame(params.knee_frame).translation();
       Eigen::Affine3d knee_target = Eigen::Affine3d::Identity();
@@ -123,9 +139,11 @@ struct PlacoLegIkSolver::Impl
   std::unique_ptr<RobotWrapper> robot;
   std::unique_ptr<KinematicsSolver> solver;
   FrameTask target_task;
+  FrameTask contact_anchor_task;
   FrameTask knee_task;
   OrientationTask* flat_orientation_task = nullptr;
   Eigen::Affine3d target_pose = Eigen::Affine3d::Identity();
+  Eigen::Affine3d contact_pose = Eigen::Affine3d::Identity();
   Eigen::Vector3d knee_target_position = Eigen::Vector3d::Zero();
 };
 
@@ -168,6 +186,10 @@ void PlacoLegIkSolver::setJointPositions(const std::vector<double> & positions)
     impl_->robot->set_joint(impl_->params.joint_names[i], positions[i]);
   }
   impl_->robot->update_kinematics();
+  if (impl_->params.anchor_contact_frame) {
+    impl_->robot->set_T_world_frame(impl_->params.contact_frame, impl_->contact_pose);
+    impl_->robot->update_kinematics();
+  }
 }
 
 void PlacoLegIkSolver::step()
@@ -190,6 +212,9 @@ void PlacoLegIkSolver::step()
   }
 
   impl_->target_task.set_T_world_frame(impl_->target_pose);
+  if (impl_->params.anchor_contact_frame) {
+    impl_->contact_anchor_task.set_T_world_frame(impl_->contact_pose);
+  }
   if (impl_->flat_orientation_task != nullptr) {
     impl_->flat_orientation_task->R_world_frame = impl_->target_pose.rotation();
   }

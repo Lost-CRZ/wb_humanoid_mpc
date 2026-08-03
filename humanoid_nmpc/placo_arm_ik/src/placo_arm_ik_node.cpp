@@ -1,16 +1,15 @@
 #include <algorithm>
 #include <chrono>
+#include <exception>
 #include <memory>
 #include <mutex>
-#include <stdexcept>
 #include <string>
 #include <vector>
 
-#include <Eigen/Dense>
-#include <ament_index_cpp/get_package_share_directory.hpp>
+#include <Eigen/Geometry>
 #include <geometry_msgs/msg/pose.hpp>
+#include <geometry_msgs/msg/transform_stamped.hpp>
 #include <interactive_markers/interactive_marker_server.hpp>
-#include <rcl_interfaces/msg/parameter_descriptor.hpp>
 #include <rclcpp/rclcpp.hpp>
 #include <sensor_msgs/msg/joint_state.hpp>
 #include <tf2_ros/buffer.h>
@@ -20,24 +19,12 @@
 #include <visualization_msgs/msg/interactive_marker_feedback.hpp>
 #include <visualization_msgs/msg/marker.hpp>
 
+#include "humanoid_ik_common/ik_candidate_validator.hpp"
+#include "placo_arm_ik/placo_arm_ik_config_loader.hpp"
 #include "placo_arm_ik/placo_arm_ik_solver.hpp"
 
 namespace
 {
-
-struct PlacoArmIkNodeParams
-{
-  std::string side;
-  std::string base_frame;
-  std::string marker_name;
-  std::string marker_server_namespace;
-  std::string target_source;
-  std::string tf_target_frame;
-  std::string tf_elbow_target_frame;
-  double marker_scale = 0.0;
-  double publish_rate = 0.0;
-  placo_arm_ik::PlacoArmIkSolverParams solver;
-};
 
 Eigen::Affine3d poseMsgToEigen(const geometry_msgs::msg::Pose & pose)
 {
@@ -115,33 +102,6 @@ visualization_msgs::msg::InteractiveMarkerControl makeControl(
   return control;
 }
 
-std::vector<std::string> armJointNames(const std::string & side)
-{
-  return {
-    side + "_shoulder_pitch_joint",
-    side + "_shoulder_roll_joint",
-    side + "_shoulder_yaw_joint",
-    side + "_elbow_joint",
-    side + "_wrist_roll_joint",
-    side + "_wrist_pitch_joint",
-    side + "_wrist_yaw_joint",
-  };
-}
-
-double numericParameterValue(const std::string & name, const rclcpp::ParameterValue & value)
-{
-  switch (value.get_type()) {
-    case rclcpp::ParameterType::PARAMETER_DOUBLE:
-      return value.get<double>();
-    case rclcpp::ParameterType::PARAMETER_INTEGER:
-      return static_cast<double>(value.get<int64_t>());
-    case rclcpp::ParameterType::PARAMETER_NOT_SET:
-      throw std::runtime_error("parameter '" + name + "' must be set");
-    default:
-      throw std::runtime_error("parameter '" + name + "' must be numeric");
-  }
-}
-
 }  // namespace
 
 class PlacoArmIkNode final : public rclcpp::Node
@@ -152,8 +112,10 @@ public:
     tf_buffer_(this->get_clock()),
     tf_listener_(tf_buffer_)
   {
-    params_ = loadParams();
+    placo_arm_ik::PlacoArmIkConfigLoader config_loader(*this);
+    params_ = config_loader.load();
     solver_ = std::make_unique<placo_arm_ik::PlacoArmIkSolver>(params_.solver);
+    accepted_joint_positions_ = solver_->jointPositions();
     joint_state_pub_ = create_publisher<sensor_msgs::msg::JointState>("joint_states", 10);
     if (params_.target_source == "interactive_marker") {
       setupInteractiveMarker();
@@ -174,92 +136,6 @@ public:
   }
 
 private:
-  PlacoArmIkNodeParams loadParams()
-  {
-    PlacoArmIkNodeParams params;
-    params.side = declare_parameter<std::string>("robot.side", "left");
-    if (params.side != "left" && params.side != "right") {
-      throw std::runtime_error("robot.side must be 'left' or 'right'");
-    }
-
-    const auto g1_share = ament_index_cpp::get_package_share_directory("g1_description");
-    const auto default_urdf = g1_share + "/urdf/g1_" + params.side + "_arm.urdf";
-
-    params.base_frame = declare_parameter<std::string>("robot.base_frame", "torso_link");
-    params.solver.urdf_path = declare_parameter<std::string>("robot.urdf_path", "");
-    params.solver.ee_frame =
-      declare_parameter<std::string>("robot.ee_frame", params.side + "_wrist_yaw_link");
-    params.solver.elbow_frame =
-      declare_parameter<std::string>("robot.elbow_frame", params.side + "_elbow_link");
-    params.marker_name =
-      declare_parameter<std::string>("interactive_marker.name", "placo_arm_ik_target");
-    params.marker_server_namespace =
-      declare_parameter<std::string>("interactive_marker.server_namespace", "placo_arm_ik_marker");
-    params.marker_scale = declareNumericParameter("interactive_marker.scale", 0.22);
-    params.target_source = declare_parameter<std::string>("target.source", "interactive_marker");
-    params.tf_target_frame = declare_parameter<std::string>(
-      "target.tf_frame", "g1_" + params.side + "_hand_target");
-    params.solver.use_elbow_task = declare_parameter<bool>("target.use_elbow", false);
-    params.tf_elbow_target_frame = declare_parameter<std::string>(
-      "target.elbow_tf_frame", "g1_" + params.side + "_elbow_target");
-    params.publish_rate = declareNumericParameter("solver.publish_rate");
-    params.solver.hz = declareNumericParameter("solver.hz");
-    params.solver.joint_velocity_limit =
-      declareNumericParameter("solver.joint_velocity_limit");
-    params.solver.position_weight = declareNumericParameter("solver.weights.position");
-    params.solver.orientation_weight = declareNumericParameter("solver.weights.orientation");
-    params.solver.elbow_position_weight =
-      declareNumericParameter("solver.weights.elbow_position", 0.0);
-    params.solver.regularization_weight =
-      declareNumericParameter("solver.weights.regularization");
-    params.solver.position_deadband = declareNumericParameter("solver.deadband.position", 0.0);
-    params.solver.orientation_deadband = declareNumericParameter("solver.deadband.orientation", 0.0);
-    params.solver.elbow_position_deadband =
-      declareNumericParameter("solver.deadband.elbow_position", 0.0);
-
-    if (params.solver.urdf_path.empty()) {
-      params.solver.urdf_path = default_urdf;
-    }
-    params.solver.joint_names = armJointNames(params.side);
-
-    if (params.base_frame.empty() || params.marker_name.empty() ||
-      params.marker_server_namespace.empty())
-    {
-      throw std::runtime_error("robot.base_frame and interactive marker names must not be empty");
-    }
-    if (params.target_source != "interactive_marker" && params.target_source != "tf") {
-      throw std::runtime_error("target.source must be 'interactive_marker' or 'tf'");
-    }
-    if (params.target_source == "tf" && params.tf_target_frame.empty()) {
-      throw std::runtime_error("target.tf_frame must not be empty when target.source is 'tf'");
-    }
-    if (params.solver.use_elbow_task && params.target_source != "tf") {
-      throw std::runtime_error("target.use_elbow is only supported when target.source is 'tf'");
-    }
-    if (params.solver.use_elbow_task && params.tf_elbow_target_frame.empty()) {
-      throw std::runtime_error("target.elbow_tf_frame must not be empty when target.use_elbow is true");
-    }
-    if (params.publish_rate <= 0.0 || params.marker_scale <= 0.0) {
-      throw std::runtime_error("solver.publish_rate and interactive_marker.scale must be positive");
-    }
-    return params;
-  }
-
-  double declareNumericParameter(const std::string & name)
-  {
-    rcl_interfaces::msg::ParameterDescriptor descriptor;
-    descriptor.dynamic_typing = true;
-    return numericParameterValue(name, declare_parameter(name, rclcpp::ParameterValue{}, descriptor));
-  }
-
-  double declareNumericParameter(const std::string & name, double default_value)
-  {
-    rcl_interfaces::msg::ParameterDescriptor descriptor;
-    descriptor.dynamic_typing = true;
-    return numericParameterValue(
-      name, declare_parameter(name, rclcpp::ParameterValue(default_value), descriptor));
-  }
-
   void setupInteractiveMarker()
   {
     marker_server_ = std::make_unique<interactive_markers::InteractiveMarkerServer>(
@@ -355,12 +231,61 @@ private:
 
   void stepIk()
   {
+    const auto seed = accepted_joint_positions_;
     try {
       std::lock_guard<std::mutex> lock(target_mutex_);
+      solver_->setJointPositions(seed);
+      const auto seed_pose = solver_->currentEePose();
+      const auto target_pose = solver_->targetPose();
       solver_->step();
+      const auto candidate = solver_->jointPositions();
+      const auto candidate_pose = solver_->currentEePose();
+
+      std::string rejection_reason;
+      if (candidateAccepted(seed, candidate, seed_pose, candidate_pose, target_pose, rejection_reason)) {
+        accepted_joint_positions_ = candidate;
+      } else {
+        solver_->setJointPositions(seed);
+        RCLCPP_WARN_THROTTLE(
+          get_logger(), *get_clock(), 1000,
+          "PlaCo arm IK candidate rejected: %s", rejection_reason.c_str());
+      }
     } catch (const std::exception & e) {
+      try {
+        solver_->setJointPositions(seed);
+      } catch (const std::exception &) {
+      }
       RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 1000, "PlaCo IK solve failed: %s", e.what());
     }
+  }
+
+  bool candidateAccepted(
+    const std::vector<double> & seed,
+    const std::vector<double> & candidate,
+    const Eigen::Affine3d & seed_pose,
+    const Eigen::Affine3d & candidate_pose,
+    const Eigen::Affine3d & target_pose,
+    std::string & rejection_reason) const
+  {
+    humanoid_ik_common::IkCandidateCheckParams check_params;
+    check_params.max_position_error = params_.acceptance_max_position_error;
+    check_params.max_orientation_error = params_.acceptance_max_orientation_error;
+    check_params.max_position_error_increase = params_.acceptance_max_position_error_increase;
+    check_params.max_orientation_error_increase = params_.acceptance_max_orientation_error_increase;
+    check_params.max_joint_delta = params_.acceptance_max_joint_delta;
+
+    humanoid_ik_common::IkCandidateCheckInput check_input;
+    check_input.label = params_.side + " arm";
+    check_input.seed_joints = seed;
+    check_input.candidate_joints = candidate;
+    check_input.seed_ee_pose = seed_pose;
+    check_input.candidate_ee_pose = candidate_pose;
+    check_input.target_pose = target_pose;
+
+    const auto result =
+      humanoid_ik_common::IkCandidateValidator::validate(check_params, check_input);
+    rejection_reason = result.reason;
+    return result.accepted;
   }
 
   void publishJointState()
@@ -368,13 +293,14 @@ private:
     sensor_msgs::msg::JointState msg;
     msg.header.stamp = now();
     msg.name = params_.solver.joint_names;
-    msg.position = solver_->jointPositions();
+    msg.position = accepted_joint_positions_;
     joint_state_pub_->publish(msg);
   }
 
-  PlacoArmIkNodeParams params_;
+  placo_arm_ik::PlacoArmIkNodeParams params_;
   std::unique_ptr<placo_arm_ik::PlacoArmIkSolver> solver_;
   std::mutex target_mutex_;
+  std::vector<double> accepted_joint_positions_;
 
   rclcpp::Publisher<sensor_msgs::msg::JointState>::SharedPtr joint_state_pub_;
   std::unique_ptr<interactive_markers::InteractiveMarkerServer> marker_server_;

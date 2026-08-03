@@ -13,7 +13,7 @@ placo_leg_ik:
     target:
       source: interactive_marker
       tf_frame: g1_left_foot_target
-      lock_z: false
+      lock_z: true
       lock_roll_pitch: true
       use_knee: false
       knee_tf_frame: g1_left_knee_target
@@ -21,6 +21,7 @@ placo_leg_ik:
       publish_rate: 60.0
       hz: 500
       joint_velocity_limit: 3.0
+      enforce_velocity_limits: false
       weights:
         position: 2.0
         orientation: 0.08

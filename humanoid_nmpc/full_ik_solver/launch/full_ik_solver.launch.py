@@ -25,6 +25,12 @@ def generate_launch_description():
     right_arm_urdf = PathJoinSubstitution(
         [FindPackageShare("g1_description"), "urdf", "g1_right_arm.urdf"]
     )
+    left_leg_urdf = PathJoinSubstitution(
+        [FindPackageShare("g1_description"), "urdf", "g1_left_leg.urdf"]
+    )
+    right_leg_urdf = PathJoinSubstitution(
+        [FindPackageShare("g1_description"), "urdf", "g1_right_leg.urdf"]
+    )
     rviz_config = PathJoinSubstitution(
         [FindPackageShare("full_ik_solver"), "rviz", "full_ik_solver.rviz"]
     )
@@ -49,6 +55,8 @@ def generate_launch_description():
                 "robot.full_urdf_path": full_g1_urdf,
                 "robot.left_arm_urdf_path": left_arm_urdf,
                 "robot.right_arm_urdf_path": right_arm_urdf,
+                "robot.left_leg_urdf_path": left_leg_urdf,
+                "robot.right_leg_urdf_path": right_leg_urdf,
             },
         ],
     )
