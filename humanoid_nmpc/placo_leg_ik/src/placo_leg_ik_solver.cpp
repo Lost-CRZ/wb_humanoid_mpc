@@ -16,6 +16,10 @@ namespace placo_leg_ik
 namespace
 {
 
+// ============================================================================
+// Local Math And URDF Helpers
+// ============================================================================
+
 using placo::kinematics::FrameTask;
 using placo::kinematics::KinematicsSolver;
 using placo::kinematics::OrientationTask;
@@ -58,6 +62,10 @@ Eigen::Affine3d flattenFootOrientation(Eigen::Affine3d pose)
 }
 
 }  // namespace
+
+// ============================================================================
+// Solver Implementation Storage
+// ============================================================================
 
 struct PlacoLegIkSolver::Impl
 {
@@ -102,6 +110,8 @@ struct PlacoLegIkSolver::Impl
     }
     robot->update_kinematics();
     if (params.anchor_contact_frame) {
+      // Height posture branch: keep the stance contact frame fixed in world and
+      // solve the upper frame target relative to that anchored contact.
       contact_pose = Eigen::Affine3d::Identity();
       robot->set_T_world_frame(params.contact_frame, contact_pose);
       robot->update_kinematics();
@@ -109,6 +119,9 @@ struct PlacoLegIkSolver::Impl
 
     solver = std::make_unique<KinematicsSolver>(*robot);
     solver->dt = 1.0 / params.hz;
+
+    // Normal foot IK keeps the floating base movable. Anchored-contact mode
+    // masks the floating base so the contact constraint is the hard reference.
     solver->mask_fbase(!params.anchor_contact_frame);
     solver->enable_joint_limits(true);
     solver->enable_velocity_limits(params.enforce_velocity_limits);
@@ -120,6 +133,8 @@ struct PlacoLegIkSolver::Impl
       contact_anchor_task = solver->add_frame_task(params.contact_frame, contact_pose);
       contact_anchor_task.configure("contact_anchor", "hard", 1.0, 1.0);
     } else {
+      // Lateral posture branch: the foot is the end-effector target, while
+      // roll/pitch are hard-constrained flat on the XY ground plane.
       target_task.configure("foot_target", "soft", params.position_weight, params.orientation_weight);
       flat_orientation_task = &solver->add_orientation_task(params.ee_frame, target_pose.rotation());
       flat_orientation_task->configure("flat_foot_orientation", "hard", 1.0);
@@ -146,6 +161,10 @@ struct PlacoLegIkSolver::Impl
   Eigen::Affine3d contact_pose = Eigen::Affine3d::Identity();
   Eigen::Vector3d knee_target_position = Eigen::Vector3d::Zero();
 };
+
+// ============================================================================
+// Public Solver API
+// ============================================================================
 
 PlacoLegIkSolver::PlacoLegIkSolver(const PlacoLegIkSolverParams & params)
 : impl_(std::make_unique<Impl>(params))
@@ -187,6 +206,8 @@ void PlacoLegIkSolver::setJointPositions(const std::vector<double> & positions)
   }
   impl_->robot->update_kinematics();
   if (impl_->params.anchor_contact_frame) {
+    // set_joint() can move the anchored branch root numerically. Re-apply the
+    // contact frame before the next step so failed candidates cannot drift contact.
     impl_->robot->set_T_world_frame(impl_->params.contact_frame, impl_->contact_pose);
     impl_->robot->update_kinematics();
   }
@@ -213,6 +234,7 @@ void PlacoLegIkSolver::step()
 
   impl_->target_task.set_T_world_frame(impl_->target_pose);
   if (impl_->params.anchor_contact_frame) {
+    // Contact remains hard-constrained for every solve step in upper-target mode.
     impl_->contact_anchor_task.set_T_world_frame(impl_->contact_pose);
   }
   if (impl_->flat_orientation_task != nullptr) {

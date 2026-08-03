@@ -1,4 +1,4 @@
-#include "full_ik_solver/full_ik_visualizer.hpp"
+#include "full_ik_solver/visualization/full_ik_visualizer.hpp"
 
 #include <algorithm>
 
@@ -88,8 +88,12 @@ FullIkVisualizer::FullIkVisualizer(rclcpp::Node & node, const FullIkConfig & con
 {
   output_joint_positions_.assign(config_.output_joint_names.size(), 0.0);
   output_joint_velocities_.assign(config_.output_joint_names.size(), 0.0);
-  syncOutputJointState(config_.left_leg.joint_names, config_.initial_left_leg_positions, {});
-  syncOutputJointState(config_.right_leg.joint_names, config_.initial_right_leg_positions, {});
+  for (const Side side : allSides()) {
+    syncOutputJointState(
+      config_.legParams(side).joint_names,
+      config_.initialLegPositions(side),
+      {});
+  }
 
   tf_broadcaster_ = std::make_unique<tf2_ros::TransformBroadcaster>(node_);
   joint_state_pub_ = node_.create_publisher<sensor_msgs::msg::JointState>(
@@ -105,7 +109,7 @@ FullIkVisualizer::FullIkVisualizer(rclcpp::Node & node, const FullIkConfig & con
 
 void FullIkVisualizer::publish(const FullIkOutput & output)
 {
-  const auto stamp = node_.now();
+  const rclcpp::Time stamp = node_.now();
   publishJointState(stamp, output);
   publishBaseTf(stamp, output);
   publishHandTargets(stamp, output);
@@ -119,10 +123,16 @@ void FullIkVisualizer::publish(const FullIkOutput & output)
 
 void FullIkVisualizer::publishJointState(const rclcpp::Time & stamp, const FullIkOutput & output)
 {
-  syncOutputJointState(config_.left_leg.joint_names, output.left_leg_positions, {});
-  syncOutputJointState(config_.right_leg.joint_names, output.right_leg_positions, {});
-  syncOutputJointState(config_.left_arm.joint_names, output.left_arm_positions, {});
-  syncOutputJointState(config_.right_arm.joint_names, output.right_arm_positions, {});
+  for (const Side side : allSides()) {
+    syncOutputJointState(
+      config_.legParams(side).joint_names,
+      output.legPositions(side),
+      {});
+    syncOutputJointState(
+      config_.armParams(side).joint_names,
+      output.armPositions(side),
+      {});
+  }
 
   sensor_msgs::msg::JointState joint_state;
   joint_state.header.stamp = stamp;
@@ -154,7 +164,7 @@ void FullIkVisualizer::publishComAndSupport(const rclcpp::Time & stamp, const Fu
   geometry_msgs::msg::PolygonStamped polygon_msg;
   polygon_msg.header.stamp = stamp;
   polygon_msg.header.frame_id = config_.world_frame;
-  for (const auto & point : output.support_polygon) {
+  for (const Eigen::Vector2d & point : output.support_polygon) {
     geometry_msgs::msg::Point32 p;
     p.x = static_cast<float>(point.x());
     p.y = static_cast<float>(point.y());
@@ -197,9 +207,9 @@ void FullIkVisualizer::publishHandTargets(const rclcpp::Time & stamp, const Full
 {
   visualization_msgs::msg::MarkerArray markers;
   markers.markers.push_back(targetMarker(
-    stamp, config_.world_frame, 0, output.left_hand_target_world, 0.05f, 0.75f, 1.0f));
+    stamp, config_.world_frame, 0, output.handTarget(Side::Left), 0.05f, 0.75f, 1.0f));
   markers.markers.push_back(targetMarker(
-    stamp, config_.world_frame, 1, output.right_hand_target_world, 1.0f, 0.25f, 0.75f));
+    stamp, config_.world_frame, 1, output.handTarget(Side::Right), 1.0f, 0.25f, 0.75f));
   hand_targets_pub_->publish(markers);
 }
 
@@ -209,12 +219,12 @@ void FullIkVisualizer::syncOutputJointState(
   const std::vector<double> & velocities)
 {
   for (size_t source_index = 0; source_index < names.size(); ++source_index) {
-    const auto it = std::find(
+    const std::vector<std::string>::const_iterator it = std::find(
       config_.output_joint_names.begin(), config_.output_joint_names.end(), names[source_index]);
     if (it == config_.output_joint_names.end()) {
       continue;
     }
-    const auto output_index = static_cast<size_t>(std::distance(config_.output_joint_names.begin(), it));
+    const size_t output_index = static_cast<size_t>(std::distance(config_.output_joint_names.cbegin(), it));
     if (source_index < positions.size()) {
       output_joint_positions_[output_index] = positions[source_index];
     }

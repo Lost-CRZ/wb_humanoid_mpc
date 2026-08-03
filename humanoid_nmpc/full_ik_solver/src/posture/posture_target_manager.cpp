@@ -1,4 +1,4 @@
-#include "full_ik_solver/posture_target_manager.hpp"
+#include "full_ik_solver/posture/posture_target_manager.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -32,13 +32,12 @@ PostureTargetManager::PostureTargetManager(const PostureTargetConfig & config)
 
 LegTargetSet PostureTargetManager::update(
   const Eigen::Affine3d & initial_base_world,
-  const Eigen::Affine3d & initial_left_foot_world,
-  const Eigen::Affine3d & initial_right_foot_world,
+  const FootPoseSet & initial_foot_world,
   const PicoPostureButtons & buttons,
   double time)
 {
   if (!initialized_) {
-    initialize(initial_base_world, initial_left_foot_world, initial_right_foot_world);
+    initialize(initial_base_world, initial_foot_world);
     accepted_.status = "posture initialized";
     return accepted_;
   }
@@ -64,12 +63,12 @@ LegTargetSet PostureTargetManager::update(
   output.has_spacing_command = std::abs(spacing_delta) > 1e-9;
   output.has_height_command = std::abs(height_delta) > 1e-9;
   const Eigen::Vector3d lateral = lateralAxis(output.base_world);
-  output.left_foot_world.translation() += 0.5 * spacing_delta * lateral;
-  output.right_foot_world.translation() -= 0.5 * spacing_delta * lateral;
-  output.left_foot_world.translation().z() = accepted_.left_foot_world.translation().z();
-  output.right_foot_world.translation().z() = accepted_.right_foot_world.translation().z();
-  output.left_foot_world = flattenRollPitch(output.left_foot_world);
-  output.right_foot_world = flattenRollPitch(output.right_foot_world);
+  output.foot(Side::Left).translation() += 0.5 * spacing_delta * lateral;
+  output.foot(Side::Right).translation() -= 0.5 * spacing_delta * lateral;
+  for (const Side side : allSides()) {
+    output.foot(side).translation().z() = accepted_.foot(side).translation().z();
+    output.foot(side) = flattenRollPitch(output.foot(side));
+  }
   output.status = "posture candidate";
   return output;
 }
@@ -80,7 +79,7 @@ void PostureTargetManager::accept(const LegTargetSet & targets)
   accepted_.has_command = false;
   accepted_.status = "posture accepted";
   accepted_spacing_ = std::clamp(
-    std::abs(signedSpacing(accepted_.base_world, accepted_.left_foot_world, accepted_.right_foot_world)),
+    std::abs(signedSpacing(accepted_.base_world, accepted_.foot_world)),
     config_.min_foot_spacing, config_.max_foot_spacing);
   initialized_ = true;
 }
@@ -92,18 +91,17 @@ const LegTargetSet & PostureTargetManager::acceptedTargets() const
 
 void PostureTargetManager::initialize(
   const Eigen::Affine3d & base_world,
-  const Eigen::Affine3d & left_foot_world,
-  const Eigen::Affine3d & right_foot_world)
+  const FootPoseSet & foot_world)
 {
   accepted_.base_world = base_world;
-  accepted_.left_foot_world = flattenRollPitch(left_foot_world);
-  accepted_.right_foot_world = flattenRollPitch(right_foot_world);
-  accepted_.left_foot_world.translation().z() = left_foot_world.translation().z();
-  accepted_.right_foot_world.translation().z() = right_foot_world.translation().z();
+  for (const Side side : allSides()) {
+    accepted_.foot(side) = flattenRollPitch(bySide(foot_world, side));
+    accepted_.foot(side).translation().z() = bySide(foot_world, side).translation().z();
+  }
   accepted_.has_command = false;
   accepted_.status = "posture initialized";
   accepted_spacing_ = std::clamp(
-    std::abs(signedSpacing(accepted_.base_world, accepted_.left_foot_world, accepted_.right_foot_world)),
+    std::abs(signedSpacing(accepted_.base_world, accepted_.foot_world)),
     config_.min_foot_spacing, config_.max_foot_spacing);
   initialized_ = true;
 }
@@ -177,10 +175,11 @@ Eigen::Vector3d PostureTargetManager::lateralAxis(const Eigen::Affine3d & base_w
 
 double PostureTargetManager::signedSpacing(
   const Eigen::Affine3d & base_world,
-  const Eigen::Affine3d & left_foot_world,
-  const Eigen::Affine3d & right_foot_world) const
+  const FootPoseSet & foot_world) const
 {
-  return (left_foot_world.translation() - right_foot_world.translation()).dot(lateralAxis(base_world));
+  return (
+    bySide(foot_world, Side::Left).translation() -
+    bySide(foot_world, Side::Right).translation()).dot(lateralAxis(base_world));
 }
 
 }  // namespace full_ik_solver

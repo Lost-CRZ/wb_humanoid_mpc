@@ -1,4 +1,4 @@
-#include "full_ik_solver/full_ik_config_loader.hpp"
+#include "full_ik_solver/config/full_ik_config_loader.hpp"
 
 #include <stdexcept>
 
@@ -9,6 +9,71 @@ namespace full_ik_solver
 {
 namespace
 {
+
+// ============================================================================
+// Parameter Name And Default Helpers
+//
+// Keep legacy YAML names stable while writing into side-indexed C++ config.
+// ============================================================================
+
+std::string robotSideParameter(Side side, const std::string & suffix)
+{
+  return "robot." + sideName(side) + "_" + suffix;
+}
+
+std::string frameSideParameter(Side side, const std::string & suffix)
+{
+  return "frames." + sideName(side) + "_" + suffix;
+}
+
+std::string defaultSideUrdf(
+  const std::string & g1_share,
+  Side side,
+  Limb limb)
+{
+  return g1_share + "/urdf/g1_" + sideName(side) + "_" +
+         (limb == Limb::Arm ? "arm" : "leg") + ".urdf";
+}
+
+std::vector<std::string> defaultArmJointNames(Side side)
+{
+  return side == Side::Left ? leftArmJointNames() : rightArmJointNames();
+}
+
+std::vector<std::string> defaultLegJointNames(Side side)
+{
+  return side == Side::Left ? leftLegJointNames() : rightLegJointNames();
+}
+
+std::string defaultFootFrame(Side side)
+{
+  return side == Side::Left ? "left_ankle_roll_link" : "right_ankle_roll_link";
+}
+
+std::string defaultHandFrame(Side side)
+{
+  return side == Side::Left ? "left_wrist_yaw_link" : "right_wrist_yaw_link";
+}
+
+std::string defaultElbowFrame(Side side)
+{
+  return side == Side::Left ? "left_elbow_link" : "right_elbow_link";
+}
+
+std::string defaultKneeFrame(Side side)
+{
+  return side == Side::Left ? "left_knee_link" : "right_knee_link";
+}
+
+std::string defaultHandTargetFrame(Side side)
+{
+  return side == Side::Left ? "g1_left_hand_target" : "g1_right_hand_target";
+}
+
+std::string defaultElbowTargetFrame(Side side)
+{
+  return side == Side::Left ? "g1_left_elbow_target" : "g1_right_elbow_target";
+}
 
 double numericParameterValue(const std::string & name, const rclcpp::ParameterValue & value)
 {
@@ -26,6 +91,10 @@ double numericParameterValue(const std::string & name, const rclcpp::ParameterVa
 
 }  // namespace
 
+// ============================================================================
+// Loader Lifecycle
+// ============================================================================
+
 FullIkConfigLoader::FullIkConfigLoader(rclcpp::Node & node)
 : node_(node)
 {
@@ -34,69 +103,65 @@ FullIkConfigLoader::FullIkConfigLoader(rclcpp::Node & node)
 FullIkConfig FullIkConfigLoader::load()
 {
   FullIkConfig config;
-  const auto g1_share = ament_index_cpp::get_package_share_directory("g1_description");
+  const std::string g1_share = ament_index_cpp::get_package_share_directory("g1_description");
+
+  // Robot identity, side-specific frames, and joint vectors.
   config.full_urdf_path = node_.declare_parameter<std::string>(
     "robot.full_urdf_path", g1_share + "/urdf/g1_29dof.urdf");
   if (config.full_urdf_path.empty()) {
     config.full_urdf_path = g1_share + "/urdf/g1_29dof.urdf";
   }
 
-  auto left_arm_urdf = node_.declare_parameter<std::string>(
-    "robot.left_arm_urdf_path", g1_share + "/urdf/g1_left_arm.urdf");
-  auto right_arm_urdf = node_.declare_parameter<std::string>(
-    "robot.right_arm_urdf_path", g1_share + "/urdf/g1_right_arm.urdf");
-  auto left_leg_urdf = node_.declare_parameter<std::string>(
-    "robot.left_leg_urdf_path", g1_share + "/urdf/g1_left_leg.urdf");
-  auto right_leg_urdf = node_.declare_parameter<std::string>(
-    "robot.right_leg_urdf_path", g1_share + "/urdf/g1_right_leg.urdf");
-  if (left_arm_urdf.empty()) left_arm_urdf = g1_share + "/urdf/g1_left_arm.urdf";
-  if (right_arm_urdf.empty()) right_arm_urdf = g1_share + "/urdf/g1_right_arm.urdf";
-  if (left_leg_urdf.empty()) left_leg_urdf = g1_share + "/urdf/g1_left_leg.urdf";
-  if (right_leg_urdf.empty()) right_leg_urdf = g1_share + "/urdf/g1_right_leg.urdf";
-
   config.base_frame = node_.declare_parameter<std::string>("robot.base_frame", config.base_frame);
   config.torso_frame = node_.declare_parameter<std::string>("robot.torso_frame", config.torso_frame);
-  const auto left_foot_frame = node_.declare_parameter<std::string>(
-    "robot.left_foot_frame", "left_ankle_roll_link");
-  const auto right_foot_frame = node_.declare_parameter<std::string>(
-    "robot.right_foot_frame", "right_ankle_roll_link");
-  const auto left_knee_frame = node_.declare_parameter<std::string>(
-    "robot.left_knee_frame", "left_knee_link");
-  const auto right_knee_frame = node_.declare_parameter<std::string>(
-    "robot.right_knee_frame", "right_knee_link");
 
-  config.left_leg.joint_names = node_.declare_parameter<std::vector<std::string>>(
-    "robot.left_leg_joint_names", leftLegJointNames());
-  config.right_leg.joint_names = node_.declare_parameter<std::vector<std::string>>(
-    "robot.right_leg_joint_names", rightLegJointNames());
-  config.left_arm.joint_names = node_.declare_parameter<std::vector<std::string>>(
-    "robot.left_arm_joint_names", leftArmJointNames());
-  config.right_arm.joint_names = node_.declare_parameter<std::vector<std::string>>(
-    "robot.right_arm_joint_names", rightArmJointNames());
+  for (const Side side : allSides()) {
+    PlacoArmIkSolverParams & arm = config.armParams(side);
+    PlacoLegIkSolverParams & leg = config.legParams(side);
+
+    arm.urdf_path = node_.declare_parameter<std::string>(
+      robotSideParameter(side, "arm_urdf_path"), defaultSideUrdf(g1_share, side, Limb::Arm));
+    leg.urdf_path = node_.declare_parameter<std::string>(
+      robotSideParameter(side, "leg_urdf_path"), defaultSideUrdf(g1_share, side, Limb::Leg));
+    if (arm.urdf_path.empty()) arm.urdf_path = defaultSideUrdf(g1_share, side, Limb::Arm);
+    if (leg.urdf_path.empty()) leg.urdf_path = defaultSideUrdf(g1_share, side, Limb::Leg);
+
+    const std::string foot_frame = node_.declare_parameter<std::string>(
+      robotSideParameter(side, "foot_frame"), defaultFootFrame(side));
+    leg.ee_frame = foot_frame;
+    leg.contact_frame = foot_frame;
+    leg.knee_frame = node_.declare_parameter<std::string>(
+      robotSideParameter(side, "knee_frame"), defaultKneeFrame(side));
+    arm.ee_frame = node_.declare_parameter<std::string>(
+      robotSideParameter(side, "hand_frame"), defaultHandFrame(side));
+    arm.elbow_frame = node_.declare_parameter<std::string>(
+      robotSideParameter(side, "elbow_frame"), defaultElbowFrame(side));
+
+    leg.joint_names = node_.declare_parameter<std::vector<std::string>>(
+      robotSideParameter(side, "leg_joint_names"), defaultLegJointNames(side));
+    arm.joint_names = node_.declare_parameter<std::vector<std::string>>(
+      robotSideParameter(side, "arm_joint_names"), defaultArmJointNames(side));
+
+    config.initialLegPositions(side) = node_.declare_parameter<std::vector<double>>(
+      robotSideParameter(side, "initial_leg_positions"),
+      std::vector<double>{-0.2, 0.0, 0.0, 0.4, -0.2, 0.0});
+
+    config.handTargetFrame(side) = node_.declare_parameter<std::string>(
+      frameSideParameter(side, "hand_target"), defaultHandTargetFrame(side));
+    config.elbowTargetFrame(side) = node_.declare_parameter<std::string>(
+      frameSideParameter(side, "elbow_target"), defaultElbowTargetFrame(side));
+  }
+
   config.output_joint_names = node_.declare_parameter<std::vector<std::string>>(
     "robot.output_joint_names", g1ActuatedJointNames());
 
-  const std::vector<double> default_left_leg{-0.2, 0.0, 0.0, 0.4, -0.2, 0.0};
-  const std::vector<double> default_right_leg{-0.2, 0.0, 0.0, 0.4, -0.2, 0.0};
-  config.initial_left_leg_positions = node_.declare_parameter<std::vector<double>>(
-    "robot.initial_left_leg_positions", default_left_leg);
-  config.initial_right_leg_positions = node_.declare_parameter<std::vector<double>>(
-    "robot.initial_right_leg_positions", default_right_leg);
-
+  // ROS topics, world/target frames, and node timing.
   config.joy_topic = node_.declare_parameter<std::string>("topics.joy", config.joy_topic);
   config.joint_state_topic = node_.declare_parameter<std::string>(
     "topics.joint_state", config.joint_state_topic);
   config.output_joint_state_topic = node_.declare_parameter<std::string>(
     "topics.output_joint_state", config.output_joint_state_topic);
   config.world_frame = node_.declare_parameter<std::string>("frames.world", config.world_frame);
-  config.left_hand_target_frame = node_.declare_parameter<std::string>(
-    "frames.left_hand_target", config.left_hand_target_frame);
-  config.right_hand_target_frame = node_.declare_parameter<std::string>(
-    "frames.right_hand_target", config.right_hand_target_frame);
-  config.left_elbow_target_frame = node_.declare_parameter<std::string>(
-    "frames.left_elbow_target", config.left_elbow_target_frame);
-  config.right_elbow_target_frame = node_.declare_parameter<std::string>(
-    "frames.right_elbow_target", config.right_elbow_target_frame);
 
   config.self_integrate_when_no_joint_state = node_.declare_parameter<bool>(
     "input.self_integrate_when_no_joint_state", config.self_integrate_when_no_joint_state);
@@ -111,6 +176,7 @@ FullIkConfig FullIkConfigLoader::load()
   config.solver_thread_hz = declareNumericParameter("solver_thread_hz", config.solver_thread_hz);
   config.initial_base_height = declareNumericParameter("initial_base_height", config.initial_base_height);
 
+  // Button-driven posture command limits and stance tolerances.
   config.posture.base_height_increment = declareNumericParameter(
     "posture_commands.base_height_increment", config.posture.base_height_increment);
   config.posture.foot_spacing_increment = declareNumericParameter(
@@ -130,6 +196,7 @@ FullIkConfig FullIkConfigLoader::load()
   config.posture.stance_z_tolerance = declareNumericParameter(
     "posture_commands.stance_z_tolerance", config.posture.stance_z_tolerance);
 
+  // CoM/support-polygon filtering and visualization settings.
   config.support.foot_x_min = declareNumericParameter(
     "support_polygon.foot_x_min", config.support.foot_x_min);
   config.support.foot_x_max = declareNumericParameter(
@@ -144,37 +211,31 @@ FullIkConfig FullIkConfigLoader::load()
   config.support.filter_iterations = static_cast<int>(
     declareNumericParameter("support_polygon.filter_iterations", config.support.filter_iterations));
 
-  config.left_arm.urdf_path = left_arm_urdf;
-  config.right_arm.urdf_path = right_arm_urdf;
-  config.left_arm.ee_frame = node_.declare_parameter<std::string>(
-    "robot.left_hand_frame", "left_wrist_yaw_link");
-  config.right_arm.ee_frame = node_.declare_parameter<std::string>(
-    "robot.right_hand_frame", "right_wrist_yaw_link");
-  config.left_arm.elbow_frame = node_.declare_parameter<std::string>(
-    "robot.left_elbow_frame", "left_elbow_link");
-  config.right_arm.elbow_frame = node_.declare_parameter<std::string>(
-    "robot.right_elbow_frame", "right_elbow_link");
-  config.left_arm.hz = declareNumericParameter("arm_solver.hz", 500.0);
-  config.right_arm.hz = config.left_arm.hz;
-  config.left_arm.joint_velocity_limit = declareNumericParameter("arm_solver.joint_velocity_limit", 3.0);
-  config.right_arm.joint_velocity_limit = config.left_arm.joint_velocity_limit;
-  config.left_arm.use_elbow_task = node_.declare_parameter<bool>("arm_solver.use_elbow_targets", false);
-  config.right_arm.use_elbow_task = config.left_arm.use_elbow_task;
-  config.left_arm.position_weight = declareNumericParameter("arm_solver.weights.position", 2.0);
-  config.right_arm.position_weight = config.left_arm.position_weight;
-  config.left_arm.orientation_weight = declareNumericParameter("arm_solver.weights.orientation", 0.06);
-  config.right_arm.orientation_weight = config.left_arm.orientation_weight;
-  config.left_arm.elbow_position_weight = declareNumericParameter("arm_solver.weights.elbow_position", 0.25);
-  config.right_arm.elbow_position_weight = config.left_arm.elbow_position_weight;
-  config.left_arm.regularization_weight = declareNumericParameter("arm_solver.weights.regularization", 0.0001);
-  config.right_arm.regularization_weight = config.left_arm.regularization_weight;
-  config.left_arm.position_deadband = declareNumericParameter("arm_solver.deadband.position", 0.01);
-  config.right_arm.position_deadband = config.left_arm.position_deadband;
-  config.left_arm.orientation_deadband = declareNumericParameter("arm_solver.deadband.orientation", 0.01);
-  config.right_arm.orientation_deadband = config.left_arm.orientation_deadband;
-  config.left_arm.elbow_position_deadband = declareNumericParameter(
+  // Shared arm IK solver parameters copied into each side's arm config.
+  const double arm_hz = declareNumericParameter("arm_solver.hz", 500.0);
+  const double arm_joint_velocity_limit = declareNumericParameter("arm_solver.joint_velocity_limit", 3.0);
+  const bool arm_use_elbow_task = node_.declare_parameter<bool>("arm_solver.use_elbow_targets", false);
+  const double arm_position_weight = declareNumericParameter("arm_solver.weights.position", 2.0);
+  const double arm_orientation_weight = declareNumericParameter("arm_solver.weights.orientation", 0.06);
+  const double arm_elbow_position_weight = declareNumericParameter("arm_solver.weights.elbow_position", 0.25);
+  const double arm_regularization_weight = declareNumericParameter("arm_solver.weights.regularization", 0.0001);
+  const double arm_position_deadband = declareNumericParameter("arm_solver.deadband.position", 0.01);
+  const double arm_orientation_deadband = declareNumericParameter("arm_solver.deadband.orientation", 0.01);
+  const double arm_elbow_position_deadband = declareNumericParameter(
     "arm_solver.deadband.elbow_position", 0.015);
-  config.right_arm.elbow_position_deadband = config.left_arm.elbow_position_deadband;
+  for (const Side side : allSides()) {
+    PlacoArmIkSolverParams & arm = config.armParams(side);
+    arm.hz = arm_hz;
+    arm.joint_velocity_limit = arm_joint_velocity_limit;
+    arm.use_elbow_task = arm_use_elbow_task;
+    arm.position_weight = arm_position_weight;
+    arm.orientation_weight = arm_orientation_weight;
+    arm.elbow_position_weight = arm_elbow_position_weight;
+    arm.regularization_weight = arm_regularization_weight;
+    arm.position_deadband = arm_position_deadband;
+    arm.orientation_deadband = arm_orientation_deadband;
+    arm.elbow_position_deadband = arm_elbow_position_deadband;
+  }
   config.arm_candidate_check.max_position_error = declareNumericParameter(
     "arm_solver.acceptance.max_position_error", config.arm_candidate_check.max_position_error);
   config.arm_candidate_check.max_orientation_error = declareNumericParameter(
@@ -188,38 +249,34 @@ FullIkConfig FullIkConfigLoader::load()
   config.arm_candidate_check.max_joint_delta = declareNumericParameter(
     "arm_solver.acceptance.max_joint_delta", config.arm_candidate_check.max_joint_delta);
 
-  config.left_leg.urdf_path = left_leg_urdf;
-  config.right_leg.urdf_path = right_leg_urdf;
-  config.left_leg.ee_frame = left_foot_frame;
-  config.right_leg.ee_frame = right_foot_frame;
-  config.left_leg.contact_frame = left_foot_frame;
-  config.right_leg.contact_frame = right_foot_frame;
-  config.left_leg.knee_frame = left_knee_frame;
-  config.right_leg.knee_frame = right_knee_frame;
-  config.left_leg.hz = declareNumericParameter("leg_solver.hz", 500.0);
-  config.right_leg.hz = config.left_leg.hz;
-  config.left_leg.joint_velocity_limit = declareNumericParameter("leg_solver.joint_velocity_limit", 3.0);
-  config.right_leg.joint_velocity_limit = config.left_leg.joint_velocity_limit;
-  config.left_leg.enforce_velocity_limits =
+  // Shared leg IK solver parameters copied into each side's leg config.
+  const double leg_hz = declareNumericParameter("leg_solver.hz", 500.0);
+  const double leg_joint_velocity_limit = declareNumericParameter("leg_solver.joint_velocity_limit", 3.0);
+  const bool leg_enforce_velocity_limits =
     node_.declare_parameter<bool>("leg_solver.enforce_velocity_limits", false);
-  config.right_leg.enforce_velocity_limits = config.left_leg.enforce_velocity_limits;
   config.leg_steps_per_tick = static_cast<int>(declareNumericParameter("leg_solver.steps_per_tick", 4));
-  config.left_leg.use_knee_task = node_.declare_parameter<bool>("leg_solver.use_knee_targets", false);
-  config.right_leg.use_knee_task = config.left_leg.use_knee_task;
-  config.left_leg.position_weight = declareNumericParameter("leg_solver.weights.position", 2.0);
-  config.right_leg.position_weight = config.left_leg.position_weight;
-  config.left_leg.orientation_weight = declareNumericParameter("leg_solver.weights.orientation", 0.08);
-  config.right_leg.orientation_weight = config.left_leg.orientation_weight;
-  config.left_leg.knee_position_weight = declareNumericParameter("leg_solver.weights.knee_position", 0.25);
-  config.right_leg.knee_position_weight = config.left_leg.knee_position_weight;
-  config.left_leg.regularization_weight = declareNumericParameter("leg_solver.weights.regularization", 0.0001);
-  config.right_leg.regularization_weight = config.left_leg.regularization_weight;
-  config.left_leg.position_deadband = declareNumericParameter("leg_solver.deadband.position", 0.005);
-  config.right_leg.position_deadband = config.left_leg.position_deadband;
-  config.left_leg.orientation_deadband = declareNumericParameter("leg_solver.deadband.orientation", 0.01);
-  config.right_leg.orientation_deadband = config.left_leg.orientation_deadband;
-  config.left_leg.knee_position_deadband = declareNumericParameter("leg_solver.deadband.knee_position", 0.015);
-  config.right_leg.knee_position_deadband = config.left_leg.knee_position_deadband;
+  const bool leg_use_knee_task = node_.declare_parameter<bool>("leg_solver.use_knee_targets", false);
+  const double leg_position_weight = declareNumericParameter("leg_solver.weights.position", 2.0);
+  const double leg_orientation_weight = declareNumericParameter("leg_solver.weights.orientation", 0.08);
+  const double leg_knee_position_weight = declareNumericParameter("leg_solver.weights.knee_position", 0.25);
+  const double leg_regularization_weight = declareNumericParameter("leg_solver.weights.regularization", 0.0001);
+  const double leg_position_deadband = declareNumericParameter("leg_solver.deadband.position", 0.005);
+  const double leg_orientation_deadband = declareNumericParameter("leg_solver.deadband.orientation", 0.01);
+  const double leg_knee_position_deadband = declareNumericParameter("leg_solver.deadband.knee_position", 0.015);
+  for (const Side side : allSides()) {
+    PlacoLegIkSolverParams & leg = config.legParams(side);
+    leg.hz = leg_hz;
+    leg.joint_velocity_limit = leg_joint_velocity_limit;
+    leg.enforce_velocity_limits = leg_enforce_velocity_limits;
+    leg.use_knee_task = leg_use_knee_task;
+    leg.position_weight = leg_position_weight;
+    leg.orientation_weight = leg_orientation_weight;
+    leg.knee_position_weight = leg_knee_position_weight;
+    leg.regularization_weight = leg_regularization_weight;
+    leg.position_deadband = leg_position_deadband;
+    leg.orientation_deadband = leg_orientation_deadband;
+    leg.knee_position_deadband = leg_knee_position_deadband;
+  }
   config.leg_candidate_check.max_position_error = declareNumericParameter(
     "leg_solver.acceptance.max_position_error", config.leg_candidate_check.max_position_error);
   config.leg_candidate_check.max_orientation_error = declareNumericParameter(
@@ -254,10 +311,13 @@ void FullIkConfigLoader::validate(const FullIkConfig & config) const
     throw std::runtime_error(
       "publish_rate_hz, solver_thread_hz, solver steps, and support filter iterations must be valid");
   }
-  if (config.initial_left_leg_positions.size() != config.left_leg.joint_names.size() ||
-    config.initial_right_leg_positions.size() != config.right_leg.joint_names.size())
-  {
-    throw std::runtime_error("initial leg position vector sizes must match configured leg joint names");
+  for (const Side side : allSides()) {
+    if (config.initialLegPositions(side).size() !=
+      config.legParams(side).joint_names.size())
+    {
+      throw std::runtime_error(
+        sideName(side) + " initial leg position vector size must match configured leg joint names");
+    }
   }
   if (config.posture.min_base_height > config.posture.max_base_height ||
     config.posture.min_foot_spacing > config.posture.max_foot_spacing)

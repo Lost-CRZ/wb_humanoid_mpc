@@ -16,12 +16,17 @@
 #include <tf2_ros/transform_listener.h>
 
 #include "full_ik_solver/common.hpp"
-#include "full_ik_solver/full_ik_config_loader.hpp"
+#include "full_ik_solver/config/full_ik_config_loader.hpp"
 #include "full_ik_solver/full_ik_solver.hpp"
-#include "full_ik_solver/full_ik_visualizer.hpp"
+#include "full_ik_solver/input/pico_button_receiver.hpp"
+#include "full_ik_solver/visualization/full_ik_visualizer.hpp"
 
 namespace
 {
+
+// ============================================================================
+// ROS Message Conversion Helpers
+// ============================================================================
 
 Eigen::Affine3d transformMsgToEigen(const geometry_msgs::msg::TransformStamped & msg)
 {
@@ -40,6 +45,20 @@ Eigen::Affine3d transformMsgToEigen(const geometry_msgs::msg::TransformStamped &
 
 }  // namespace
 
+// FullIkSolverNode is the ROS transport boundary.
+//
+// Input:
+// - /pico/buttons, /joint_states, and configured TF target frames.
+//
+// Output:
+// - Delegates all publishing to FullIkVisualizer after solver output is ready.
+//
+// Main public API:
+// - Constructor wires parameters, subscriptions, timer, solver, and visualizer.
+//
+// Target/core function:
+// - update() snapshots input, samples TF targets, pushes the solver input, and
+//   publishes/self-integrates the latest accepted output.
 class FullIkSolverNode final : public rclcpp::Node
 {
 public:
@@ -54,10 +73,10 @@ public:
     solver_->start();
     visualizer_ = std::make_unique<full_ik_solver::FullIkVisualizer>(*this, config_);
 
-    latest_left_leg_positions_ = config_.initial_left_leg_positions;
-    latest_right_leg_positions_ = config_.initial_right_leg_positions;
-    latest_left_arm_positions_.assign(config_.left_arm.joint_names.size(), 0.0);
-    latest_right_arm_positions_.assign(config_.right_arm.joint_names.size(), 0.0);
+    for (const full_ik_solver::Side side : full_ik_solver::allSides()) {
+      latest_positions_.leg(side) = config_.initialLegPositions(side);
+      latest_positions_.arm(side).assign(config_.armParams(side).joint_names.size(), 0.0);
+    }
 
     joy_sub_ = create_subscription<sensor_msgs::msg::Joy>(
       config_.joy_topic, 10,
@@ -83,17 +102,13 @@ public:
   }
 
 private:
+  // --------------------------------------------------------------------------
+  // ROS Input Callbacks
+  // --------------------------------------------------------------------------
+
   void handleJoy(const sensor_msgs::msg::Joy::SharedPtr msg)
   {
-    full_ik_solver::PicoPostureButtons buttons;
-    if (msg->buttons.size() > 0) buttons.a = msg->buttons[0] != 0;
-    if (msg->buttons.size() > 1) buttons.b = msg->buttons[1] != 0;
-    if (msg->buttons.size() > 2) buttons.x = msg->buttons[2] != 0;
-    if (msg->buttons.size() > 3) buttons.y = msg->buttons[3] != 0;
-    {
-      std::lock_guard<std::mutex> lock(input_mutex_);
-      latest_buttons_ = buttons;
-    }
+    const full_ik_solver::PicoPostureButtons buttons = button_receiver_.updateFromJoy(*msg);
     RCLCPP_INFO_THROTTLE(
       get_logger(), *get_clock(), 1000,
       "pico buttons: A=%d B=%d X=%d Y=%d",
@@ -108,25 +123,35 @@ private:
     }
 
     std::lock_guard<std::mutex> lock(input_mutex_);
-    updateSubset(config_.left_leg.joint_names, values, latest_left_leg_positions_);
-    updateSubset(config_.right_leg.joint_names, values, latest_right_leg_positions_);
-    updateSubset(config_.left_arm.joint_names, values, latest_left_arm_positions_);
-    updateSubset(config_.right_arm.joint_names, values, latest_right_arm_positions_);
+    for (const full_ik_solver::Side side : full_ik_solver::allSides()) {
+      updateSubset(
+        config_.legParams(side).joint_names,
+        values,
+        latest_positions_.leg(side));
+      updateSubset(
+        config_.armParams(side).joint_names,
+        values,
+        latest_positions_.arm(side));
+    }
     last_joint_state_time_ = now();
     received_joint_state_ = true;
   }
 
+  // --------------------------------------------------------------------------
+  // Timer Tick
+  // --------------------------------------------------------------------------
+
   void update()
   {
-    auto input = snapshotInput();
-    input.left_hand_target_world = lookupTarget(config_.left_hand_target_frame);
-    input.right_hand_target_world = lookupTarget(config_.right_hand_target_frame);
-    input.left_elbow_target_world = lookupTarget(config_.left_elbow_target_frame);
-    input.right_elbow_target_world = lookupTarget(config_.right_elbow_target_frame);
+    full_ik_solver::FullIkInput input = snapshotInput();
+    for (const full_ik_solver::Side side : full_ik_solver::allSides()) {
+      input.handTarget(side) = lookupTarget(config_.handTargetFrame(side));
+      input.elbowTarget(side) = lookupTarget(config_.elbowTargetFrame(side));
+    }
     input.time = now().seconds();
 
     solver_->setInput(input);
-    const auto output = solver_->latestOutput();
+    const std::optional<full_ik_solver::FullIkOutput> output = solver_->latestOutput();
     if (!output.has_value()) {
       return;
     }
@@ -134,23 +159,31 @@ private:
     selfIntegrateIfNeeded(output.value());
   }
 
+  // --------------------------------------------------------------------------
+  // Solver Input Snapshot
+  // --------------------------------------------------------------------------
+
   full_ik_solver::FullIkInput snapshotInput()
   {
     std::lock_guard<std::mutex> lock(input_mutex_);
     full_ik_solver::FullIkInput input;
-    input.buttons = latest_buttons_;
-    latest_buttons_ = full_ik_solver::PicoPostureButtons{};
-    input.left_leg_seed = latest_left_leg_positions_;
-    input.right_leg_seed = latest_right_leg_positions_;
-    input.left_arm_seed = latest_left_arm_positions_;
-    input.right_arm_seed = latest_right_arm_positions_;
+
+    // Pico buttons are command events, not persistent solver state. Consume
+    // them once so one stale Joy message cannot keep integrating posture forever.
+    input.buttons = button_receiver_.consume();
+    input.seed = latest_positions_;
     return input;
   }
+
+  // --------------------------------------------------------------------------
+  // TF Targets
+  // --------------------------------------------------------------------------
 
   std::optional<Eigen::Affine3d> lookupTarget(const std::string & frame)
   {
     try {
-      const auto tf = tf_buffer_.lookupTransform(config_.world_frame, frame, tf2::TimePointZero);
+      const geometry_msgs::msg::TransformStamped tf =
+        tf_buffer_.lookupTransform(config_.world_frame, frame, tf2::TimePointZero);
       if (tf.header.stamp.sec != 0 || tf.header.stamp.nanosec != 0) {
         const rclcpp::Time stamp(tf.header.stamp);
         if ((now() - stamp).seconds() > config_.target_timeout_s) {
@@ -163,6 +196,10 @@ private:
     }
   }
 
+  // --------------------------------------------------------------------------
+  // Node-Level Self Integration
+  // --------------------------------------------------------------------------
+
   void selfIntegrateIfNeeded(const full_ik_solver::FullIkOutput & output)
   {
     if (!config_.self_integrate_when_no_joint_state) {
@@ -172,11 +209,12 @@ private:
       return;
     }
     std::lock_guard<std::mutex> lock(input_mutex_);
-    latest_left_leg_positions_ = output.left_leg_positions;
-    latest_right_leg_positions_ = output.right_leg_positions;
-    latest_left_arm_positions_ = output.left_arm_positions;
-    latest_right_arm_positions_ = output.right_arm_positions;
+    latest_positions_ = output.positions;
   }
+
+  // --------------------------------------------------------------------------
+  // Joint-State Utilities
+  // --------------------------------------------------------------------------
 
   void updateSubset(
     const std::vector<std::string> & names,
@@ -187,7 +225,7 @@ private:
       output.assign(names.size(), 0.0);
     }
     for (size_t i = 0; i < names.size(); ++i) {
-      const auto it = values.find(names[i]);
+      const std::unordered_map<std::string, double>::const_iterator it = values.find(names[i]);
       if (it != values.end()) {
         output[i] = it->second;
       }
@@ -199,11 +237,8 @@ private:
   std::unique_ptr<full_ik_solver::FullIkVisualizer> visualizer_;
 
   std::mutex input_mutex_;
-  full_ik_solver::PicoPostureButtons latest_buttons_;
-  std::vector<double> latest_left_leg_positions_;
-  std::vector<double> latest_right_leg_positions_;
-  std::vector<double> latest_left_arm_positions_;
-  std::vector<double> latest_right_arm_positions_;
+  full_ik_solver::PicoButtonReceiver button_receiver_;
+  full_ik_solver::JointState latest_positions_;
   bool received_joint_state_ = false;
   rclcpp::Time last_joint_state_time_{0, 0, RCL_ROS_TIME};
 

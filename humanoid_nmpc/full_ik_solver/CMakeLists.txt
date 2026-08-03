@@ -26,11 +26,16 @@ find_package(tf2_ros REQUIRED)
 find_package(visualization_msgs REQUIRED)
 
 add_executable(full_ik_solver_node
-  src/arm_ik_worker.cpp
-  src/full_ik_config_loader.cpp
-  src/posture_target_manager.cpp
+  src/arm/arm_ik_group.cpp
+  src/arm/arm_ik_worker.cpp
+  src/config/full_ik_config_loader.cpp
+  src/leg/leg_posture_solver.cpp
+  src/posture/posture_target_manager.cpp
   src/full_ik_solver.cpp
-  src/full_ik_visualizer.cpp
+  src/input/pico_button_receiver.cpp
+  src/support/support_polygon_filter.cpp
+  src/threading/full_ik_thread_manager.cpp
+  src/visualization/full_ik_visualizer.cpp
   src/full_ik_solver_node.cpp)
 
 target_include_directories(full_ik_solver_node PRIVATE

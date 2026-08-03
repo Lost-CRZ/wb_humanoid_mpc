@@ -1,10 +1,12 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <fstream>
 #include <optional>
 #include <regex>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -21,6 +23,117 @@ using humanoid_ik_common::IkCandidateCheckParams;
 using placo_arm_ik::PlacoArmIkSolverParams;
 using placo_leg_ik::PlacoLegIkSolverParams;
 
+enum class Side : size_t
+{
+  Left = 0,
+  Right = 1,
+};
+
+enum class Limb : size_t
+{
+  Arm = 0,
+  Leg = 1,
+};
+
+template<typename T>
+using SideArray = std::array<T, 2>;
+
+template<typename T>
+using LimbArray = std::array<T, 2>;
+
+using FootPoseSet = SideArray<Eigen::Affine3d>;
+using OptionalPoseSet = SideArray<std::optional<Eigen::Affine3d>>;
+using TargetFrameSet = SideArray<std::string>;
+
+inline constexpr SideArray<Side> allSides()
+{
+  return {Side::Left, Side::Right};
+}
+
+inline constexpr size_t sideIndex(Side side)
+{
+  return static_cast<size_t>(side);
+}
+
+inline constexpr size_t limbIndex(Limb limb)
+{
+  return static_cast<size_t>(limb);
+}
+
+inline constexpr Side opposite(Side side)
+{
+  return side == Side::Left ? Side::Right : Side::Left;
+}
+
+inline std::string sideName(Side side)
+{
+  return side == Side::Left ? "left" : "right";
+}
+
+template<typename T>
+inline T & bySide(SideArray<T> & values, Side side)
+{
+  return values[sideIndex(side)];
+}
+
+template<typename T>
+inline const T & bySide(const SideArray<T> & values, Side side)
+{
+  return values[sideIndex(side)];
+}
+
+template<typename T>
+inline T & byLimb(LimbArray<T> & values, Limb limb)
+{
+  return values[limbIndex(limb)];
+}
+
+template<typename T>
+inline const T & byLimb(const LimbArray<T> & values, Limb limb)
+{
+  return values[limbIndex(limb)];
+}
+
+template<typename T>
+inline T & bySideLimb(SideArray<LimbArray<T>> & values, Side side, Limb limb)
+{
+  return byLimb(bySide(values, side), limb);
+}
+
+template<typename T>
+inline const T & bySideLimb(const SideArray<LimbArray<T>> & values, Side side, Limb limb)
+{
+  return byLimb(bySide(values, side), limb);
+}
+
+// JointState keeps mirrored arm/leg, left/right joint vectors behind named
+// accessors. Call sites should use arm(side) or leg(side) so the data layer
+// reads as robot structure instead of raw side/limb indexing.
+struct JointState
+{
+  SideArray<LimbArray<std::vector<double>>> values;
+
+  std::vector<double> & arm(Side side)
+  {
+    return bySideLimb(values, side, Limb::Arm);
+  }
+
+  const std::vector<double> & arm(Side side) const
+  {
+    return bySideLimb(values, side, Limb::Arm);
+  }
+
+  std::vector<double> & leg(Side side)
+  {
+    return bySideLimb(values, side, Limb::Leg);
+  }
+
+  const std::vector<double> & leg(Side side) const
+  {
+    return bySideLimb(values, side, Limb::Leg);
+  }
+};
+
 struct PicoPostureButtons
 {
   bool a = false;
@@ -28,6 +141,16 @@ struct PicoPostureButtons
   bool x = false;
   bool y = false;
 };
+
+inline std::string buttonStatus(const PicoPostureButtons & buttons)
+{
+  std::ostringstream stream;
+  stream << "buttons=A" << (buttons.a ? 1 : 0)
+         << " B" << (buttons.b ? 1 : 0)
+         << " X" << (buttons.x ? 1 : 0)
+         << " Y" << (buttons.y ? 1 : 0);
+  return stream.str();
+}
 
 struct PostureTargetConfig
 {
@@ -54,20 +177,30 @@ struct SupportPolygonConfig
 struct LegTargetSet
 {
   Eigen::Affine3d base_world = Eigen::Affine3d::Identity();
-  Eigen::Affine3d left_foot_world = Eigen::Affine3d::Identity();
-  Eigen::Affine3d right_foot_world = Eigen::Affine3d::Identity();
+  FootPoseSet foot_world = {
+    Eigen::Affine3d::Identity(),
+    Eigen::Affine3d::Identity(),
+  };
   bool has_command = false;
   bool has_height_command = false;
   bool has_spacing_command = false;
   std::string status = "no_command";
+
+  Eigen::Affine3d & foot(Side side)
+  {
+    return bySide(foot_world, side);
+  }
+
+  const Eigen::Affine3d & foot(Side side) const
+  {
+    return bySide(foot_world, side);
+  }
 };
 
 struct FullIkConfig
 {
-  PlacoArmIkSolverParams left_arm;
-  PlacoArmIkSolverParams right_arm;
-  PlacoLegIkSolverParams left_leg;
-  PlacoLegIkSolverParams right_leg;
+  SideArray<PlacoArmIkSolverParams> arm;
+  SideArray<PlacoLegIkSolverParams> leg;
   PostureTargetConfig posture;
   SupportPolygonConfig support;
   IkCandidateCheckParams arm_candidate_check;
@@ -80,14 +213,17 @@ struct FullIkConfig
   std::string joint_state_topic = "/joint_states";
   std::string output_joint_state_topic = "/joint_states";
   std::string world_frame = "world";
-  std::string left_hand_target_frame = "g1_left_hand_target";
-  std::string right_hand_target_frame = "g1_right_hand_target";
-  std::string left_elbow_target_frame = "g1_left_elbow_target";
-  std::string right_elbow_target_frame = "g1_right_elbow_target";
+  TargetFrameSet hand_target_frame = {
+    "g1_left_hand_target",
+    "g1_right_hand_target",
+  };
+  TargetFrameSet elbow_target_frame = {
+    "g1_left_elbow_target",
+    "g1_right_elbow_target",
+  };
 
   std::vector<std::string> output_joint_names;
-  std::vector<double> initial_left_leg_positions;
-  std::vector<double> initial_right_leg_positions;
+  SideArray<std::vector<double>> initial_leg_positions;
 
   bool self_integrate_when_no_joint_state = true;
   bool publish_base_tf = true;
@@ -101,36 +237,213 @@ struct FullIkConfig
   double target_timeout_s = 0.4;
   double projection_z = 0.0;
   int leg_steps_per_tick = 4;
+
+  PlacoArmIkSolverParams & armParams(Side side)
+  {
+    return bySide(arm, side);
+  }
+
+  const PlacoArmIkSolverParams & armParams(Side side) const
+  {
+    return bySide(arm, side);
+  }
+
+  PlacoLegIkSolverParams & legParams(Side side)
+  {
+    return bySide(leg, side);
+  }
+
+  const PlacoLegIkSolverParams & legParams(Side side) const
+  {
+    return bySide(leg, side);
+  }
+
+  std::string & handTargetFrame(Side side)
+  {
+    return bySide(hand_target_frame, side);
+  }
+
+  const std::string & handTargetFrame(Side side) const
+  {
+    return bySide(hand_target_frame, side);
+  }
+
+  std::string & elbowTargetFrame(Side side)
+  {
+    return bySide(elbow_target_frame, side);
+  }
+
+  const std::string & elbowTargetFrame(Side side) const
+  {
+    return bySide(elbow_target_frame, side);
+  }
+
+  std::vector<double> & initialLegPositions(Side side)
+  {
+    return bySide(initial_leg_positions, side);
+  }
+
+  const std::vector<double> & initialLegPositions(Side side) const
+  {
+    return bySide(initial_leg_positions, side);
+  }
 };
 
 struct FullIkInput
 {
   PicoPostureButtons buttons;
-  std::vector<double> left_leg_seed;
-  std::vector<double> right_leg_seed;
-  std::vector<double> left_arm_seed;
-  std::vector<double> right_arm_seed;
-  std::optional<Eigen::Affine3d> left_hand_target_world;
-  std::optional<Eigen::Affine3d> right_hand_target_world;
-  std::optional<Eigen::Affine3d> left_elbow_target_world;
-  std::optional<Eigen::Affine3d> right_elbow_target_world;
+  JointState seed;
+  OptionalPoseSet hand_target_world;
+  OptionalPoseSet elbow_target_world;
   double time = 0.0;
+
+  const std::vector<double> & armSeed(Side side) const
+  {
+    return seed.arm(side);
+  }
+
+  const std::vector<double> & legSeed(Side side) const
+  {
+    return seed.leg(side);
+  }
+
+  std::optional<Eigen::Affine3d> & handTarget(Side side)
+  {
+    return bySide(hand_target_world, side);
+  }
+
+  const std::optional<Eigen::Affine3d> & handTarget(Side side) const
+  {
+    return bySide(hand_target_world, side);
+  }
+
+  std::optional<Eigen::Affine3d> & elbowTarget(Side side)
+  {
+    return bySide(elbow_target_world, side);
+  }
+
+  const std::optional<Eigen::Affine3d> & elbowTarget(Side side) const
+  {
+    return bySide(elbow_target_world, side);
+  }
 };
 
 struct FullIkOutput
 {
   Eigen::Affine3d base_target = Eigen::Affine3d::Identity();
-  Eigen::Affine3d left_foot_target_world = Eigen::Affine3d::Identity();
-  Eigen::Affine3d right_foot_target_world = Eigen::Affine3d::Identity();
-  std::vector<double> left_leg_positions;
-  std::vector<double> right_leg_positions;
-  std::vector<double> left_arm_positions;
-  std::vector<double> right_arm_positions;
+  FootPoseSet foot_target_world = {
+    Eigen::Affine3d::Identity(),
+    Eigen::Affine3d::Identity(),
+  };
+  JointState positions;
   Eigen::Vector3d com_world = Eigen::Vector3d::Zero();
   std::vector<Eigen::Vector2d> support_polygon;
-  std::optional<Eigen::Affine3d> left_hand_target_world;
-  std::optional<Eigen::Affine3d> right_hand_target_world;
+  OptionalPoseSet hand_target_world;
   std::string status;
+
+  std::vector<double> & armPositions(Side side)
+  {
+    return positions.arm(side);
+  }
+
+  const std::vector<double> & armPositions(Side side) const
+  {
+    return positions.arm(side);
+  }
+
+  std::vector<double> & legPositions(Side side)
+  {
+    return positions.leg(side);
+  }
+
+  const std::vector<double> & legPositions(Side side) const
+  {
+    return positions.leg(side);
+  }
+
+  Eigen::Affine3d & footTarget(Side side)
+  {
+    return bySide(foot_target_world, side);
+  }
+
+  const Eigen::Affine3d & footTarget(Side side) const
+  {
+    return bySide(foot_target_world, side);
+  }
+
+  std::optional<Eigen::Affine3d> & handTarget(Side side)
+  {
+    return bySide(hand_target_world, side);
+  }
+
+  const std::optional<Eigen::Affine3d> & handTarget(Side side) const
+  {
+    return bySide(hand_target_world, side);
+  }
+};
+
+// SolverMonitor is the status buffer for one solve pass.
+//
+// Input:
+// - Pico button snapshot and posture target status at pass start.
+//
+// Output:
+// - One aggregated status string consumed by FullIkOutput.
+//
+// Main public API:
+// - append() adds subsystem messages.
+// - text() returns the final monitor line.
+//
+// Target/core function:
+// - Keep normal monitoring centralized instead of scattering logs through
+//   leg, arm, support, and node layers.
+class SolverMonitor
+{
+public:
+  explicit SolverMonitor(const PicoPostureButtons & buttons, const std::string & posture_status)
+  : status_(buttonStatus(buttons) + "; posture=" + posture_status)
+  {
+  }
+
+  void append(const std::string & message)
+  {
+    status_ += "; " + message;
+  }
+
+  const std::string & text() const
+  {
+    return status_;
+  }
+
+private:
+  std::string status_;
+};
+
+// FullBodyKinematicsInterface is the model boundary used by solver subsystems.
+//
+// Input:
+// - A floating-base pose and referenced JointState buffers.
+//
+// Output:
+// - Updated model kinematics, frame poses, and CoM.
+//
+// Main public API:
+// - setRobotState() writes one referenced state into the full model.
+// - frame() reads a world-frame transform.
+// - comWorld() reads full-body CoM after setRobotState().
+//
+// Target/core function:
+// - Let leg/support classes use the full G1 model without owning or copying it.
+class FullBodyKinematicsInterface
+{
+public:
+  virtual ~FullBodyKinematicsInterface() = default;
+
+  virtual void setRobotState(
+    const Eigen::Affine3d & base,
+    const JointState & positions) = 0;
+  virtual std::optional<Eigen::Affine3d> frame(const std::string & frame_name) const = 0;
+  virtual Eigen::Vector3d comWorld() const = 0;
 };
 
 inline std::vector<std::string> leftLegJointNames()
@@ -151,8 +464,8 @@ inline std::vector<std::string> rightLegJointNames()
 
 inline std::vector<std::string> lowerJointNames()
 {
-  auto names = leftLegJointNames();
-  const auto right = rightLegJointNames();
+  std::vector<std::string> names = leftLegJointNames();
+  const std::vector<std::string> right = rightLegJointNames();
   names.insert(names.end(), right.begin(), right.end());
   return names;
 }
@@ -177,10 +490,10 @@ inline std::vector<std::string> rightArmJointNames()
 
 inline std::vector<std::string> g1ActuatedJointNames()
 {
-  auto names = lowerJointNames();
+  std::vector<std::string> names = lowerJointNames();
   names.insert(names.end(), {"waist_yaw_joint", "waist_roll_joint", "waist_pitch_joint"});
-  const auto left_arm = leftArmJointNames();
-  const auto right_arm = rightArmJointNames();
+  const std::vector<std::string> left_arm = leftArmJointNames();
+  const std::vector<std::string> right_arm = rightArmJointNames();
   names.insert(names.end(), left_arm.begin(), left_arm.end());
   names.insert(names.end(), right_arm.begin(), right_arm.end());
   return names;
@@ -215,8 +528,8 @@ inline bool pointInsideConvexPolygon(const Eigen::Vector2d & point, const std::v
   }
   double sign = 0.0;
   for (size_t i = 0; i < polygon.size(); ++i) {
-    const auto & a = polygon[i];
-    const auto & b = polygon[(i + 1) % polygon.size()];
+    const Eigen::Vector2d & a = polygon[i];
+    const Eigen::Vector2d & b = polygon[(i + 1) % polygon.size()];
     const double edge_cross = cross(a, b, point);
     if (std::abs(edge_cross) < 1e-9) {
       continue;

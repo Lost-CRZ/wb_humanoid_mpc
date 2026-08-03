@@ -1,4 +1,4 @@
-#include "full_ik_solver/arm_ik_worker.hpp"
+#include "full_ik_solver/arm/arm_ik_worker.hpp"
 
 #include <chrono>
 #include <exception>
@@ -94,7 +94,7 @@ std::string ArmIkWorker::latestStatus() const
 
 void ArmIkWorker::solveLoop()
 {
-  const auto period = std::chrono::duration<double>(1.0 / params_.hz);
+  const std::chrono::duration<double> period(1.0 / params_.hz);
   while (true) {
     std::optional<Eigen::Affine3d> target;
     std::optional<Eigen::Vector3d> elbow_target;
@@ -121,15 +121,17 @@ void ArmIkWorker::solveLoop()
     }
 
     try {
+      // Set the accepted seed, solve one IK step toward the buffered target,
+      // then validate before committing the candidate as accepted state.
       solver_->setJointPositions(seed);
-      const auto seed_pose = solver_->currentEePose();
+      const Eigen::Affine3d seed_pose = solver_->currentEePose();
       solver_->setTargetPose(target.value());
       if (params_.use_elbow_task && elbow_target.has_value()) {
         solver_->setElbowTargetPosition(elbow_target.value());
       }
       solver_->step();
-      const auto candidate = solver_->jointPositions();
-      const auto candidate_pose = solver_->currentEePose();
+      const std::vector<double> candidate = solver_->jointPositions();
+      const Eigen::Affine3d candidate_pose = solver_->currentEePose();
 
       std::string rejection_reason;
       if (validateCandidate(seed, candidate, seed_pose, candidate_pose, target.value(), rejection_reason)) {
@@ -168,7 +170,8 @@ bool ArmIkWorker::validateCandidate(
   input.candidate_ee_pose = candidate_pose;
   input.target_pose = target_pose;
 
-  const auto result = humanoid_ik_common::IkCandidateValidator::validate(candidate_check_, input);
+  const humanoid_ik_common::IkCandidateCheckResult result =
+    humanoid_ik_common::IkCandidateValidator::validate(candidate_check_, input);
   reason = result.reason;
   return result.accepted;
 }

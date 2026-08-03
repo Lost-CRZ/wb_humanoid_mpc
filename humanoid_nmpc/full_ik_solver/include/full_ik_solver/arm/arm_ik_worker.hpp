@@ -15,6 +15,22 @@
 namespace full_ik_solver
 {
 
+// ArmIkWorker owns one PlaCo arm IK solver and its solving thread.
+//
+// Input:
+// - Initial joint seed, torso-frame hand target, optional torso-frame elbow target.
+//
+// Output:
+// - Latest accepted arm joint vector and centralized status string.
+//
+// Main public API:
+// - start()/stop() own the worker thread.
+// - setSeedIfUninitialized() initializes accepted state once.
+// - setTarget() updates the worker target buffer.
+// - latestPositions()/latestStatus() sample accepted output.
+//
+// Target/core function:
+// - solveLoop() repeatedly solves, validates, and commits or rejects arm IK.
 class ArmIkWorker
 {
 public:

@@ -18,6 +18,21 @@
 namespace full_ik_solver
 {
 
+// FullIkVisualizer owns all ROS outputs derived from FullIkOutput.
+//
+// Input:
+// - FullIkOutput from the solver and FullIkConfig output/topic settings.
+//
+// Output:
+// - /joint_states, optional base TF, status text, CoM/support polygon, CoM
+//   projection marker, and hand target markers.
+//
+// Main public API:
+// - publish() emits one complete visualization/output frame.
+//
+// Target/core function:
+// - publishJointState() merges side-indexed arm/leg joint vectors into the
+//   configured full G1 joint-state order.
 class FullIkVisualizer
 {
 public:

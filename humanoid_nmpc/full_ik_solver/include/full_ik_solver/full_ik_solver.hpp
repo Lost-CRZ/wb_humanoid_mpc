@@ -1,28 +1,42 @@
 #pragma once
 
-#include <condition_variable>
 #include <memory>
 #include <optional>
 #include <set>
 #include <string>
-#include <mutex>
-#include <thread>
 #include <vector>
 
 #include <pinocchio/fwd.hpp>
 #include <Eigen/Geometry>
 #include <placo/model/robot_wrapper.h>
-#include <placo_arm_ik/placo_arm_ik_solver.hpp>
-#include <placo_leg_ik/placo_leg_ik_solver.hpp>
 
-#include "full_ik_solver/arm_ik_worker.hpp"
 #include "full_ik_solver/common.hpp"
-#include "full_ik_solver/posture_target_manager.hpp"
+#include "full_ik_solver/arm/arm_ik_group.hpp"
+#include "full_ik_solver/leg/leg_posture_solver.hpp"
+#include "full_ik_solver/support/support_polygon_filter.hpp"
+#include "full_ik_solver/threading/full_ik_thread_manager.hpp"
 
 namespace full_ik_solver
 {
 
-class FullIkSolver
+// FullIkSolver is the C++ integration layer.
+//
+// Input:
+// - FullIkInput snapshots from the ROS node: current joint seeds, Pico posture
+//   button events, and optional world-frame arm targets.
+//
+// Output:
+// - FullIkOutput: accepted/published joint state, base target, foot targets,
+//   hand target echoes, CoM, support polygon, and centralized status text.
+//
+// Main public API:
+// - start()/stop() start and stop owned IK workers plus the thread manager.
+// - setInput() replaces the latest input snapshot.
+// - latestOutput() returns the last fully assembled output.
+//
+// Target/core function:
+// - computeOnce() runs one full seed -> posture -> arm -> support -> output pass.
+class FullIkSolver : public FullBodyKinematicsInterface
 {
 public:
   explicit FullIkSolver(const FullIkConfig & config);
@@ -37,100 +51,52 @@ public:
   std::optional<FullIkOutput> latestOutput() const;
 
 private:
-  struct ArmFilterResult
-  {
-    std::vector<double> left;
-    std::vector<double> right;
-    double alpha = 0.0;
-  };
-
-  struct LimbIkResult
-  {
-    std::vector<double> positions;
-    Eigen::Affine3d seed_ee_pose = Eigen::Affine3d::Identity();
-    Eigen::Affine3d candidate_ee_pose = Eigen::Affine3d::Identity();
-    Eigen::Affine3d target_pose = Eigen::Affine3d::Identity();
-    std::optional<std::string> failure_reason;
-    bool has_target = true;
-  };
-
-  enum class LegBranchMode
-  {
-    FootTarget,
-    UpperTarget,
-  };
-
-  LimbIkResult runLegIk(
-    std::unique_ptr<placo_leg_ik::PlacoLegIkSolver> & solver,
-    const placo_leg_ik::PlacoLegIkSolverParams & params,
-    LegBranchMode mode,
-    const std::vector<double> & seed,
-    const Eigen::Affine3d & foot_target_world,
-    const Eigen::Affine3d & base_world);
-  bool candidateAccepted(
-    const std::string & label,
-    const IkCandidateCheckParams & params,
-    const std::vector<double> & seed,
-    const LimbIkResult & result,
-    std::string & status) const;
-  bool stanceContactSatisfied(
+  // Solve-pass stages. Each stage mutates only the data it owns for the current pass.
+  JointState seedState(const FullIkInput & input) const;
+  void updateArmStage(
+    const FullIkInput & input,
     const LegTargetSet & targets,
-    std::string & status) const;
+    const JointState & seed,
+    JointState & selected,
+    SolverMonitor & monitor);
+  Eigen::Vector3d applySupportStage(
+    const LegTargetSet & targets,
+    const JointState & seed,
+    JointState & selected,
+    std::vector<Eigen::Vector2d> & support_polygon,
+    SolverMonitor & monitor);
+  FullIkOutput makeOutput(
+    const FullIkInput & input,
+    const LegTargetSet & targets,
+    JointState selected,
+    const Eigen::Vector3d & com,
+    const std::vector<Eigen::Vector2d> & support_polygon,
+    const SolverMonitor & monitor) const;
 
-  std::optional<ArmFilterResult> filterArmUpdateInsideSupport(
-    const Eigen::Affine3d & base_world,
-    const std::vector<double> & left_leg,
-    const std::vector<double> & right_leg,
-    const std::vector<double> & candidate_left,
-    const std::vector<double> & candidate_right,
-    const std::vector<Eigen::Vector2d> & support_polygon);
-
+  // Full G1 model state helpers.
   void ensureInitialized(const FullIkInput & input);
   Eigen::Affine3d initialBasePose() const;
   void setRobotState(
     const Eigen::Affine3d & base,
-    const std::vector<double> & left_leg,
-    const std::vector<double> & right_leg,
-    const std::vector<double> & left_arm,
-    const std::vector<double> & right_arm);
+    const JointState & positions) override;
   void setRobotJoints(const std::vector<std::string> & names, const std::vector<double> & values);
-  std::optional<Eigen::Affine3d> getFrame(const std::string & frame) const;
-  std::vector<Eigen::Vector2d> supportPolygon(
-    const Eigen::Affine3d & left_foot_world,
-    const Eigen::Affine3d & right_foot_world) const;
-  void solveLoop();
+  std::optional<Eigen::Affine3d> frame(const std::string & frame_name) const override;
+  Eigen::Vector3d comWorld() const override;
   FullIkOutput computeOnce(const FullIkInput & input);
 
+  // Configuration and owned solver components.
   FullIkConfig config_;
-  std::unique_ptr<PostureTargetManager> posture_targets_;
-  std::unique_ptr<ArmIkWorker> left_arm_worker_;
-  std::unique_ptr<ArmIkWorker> right_arm_worker_;
-  placo_leg_ik::PlacoLegIkSolverParams left_upper_leg_params_;
-  placo_leg_ik::PlacoLegIkSolverParams right_upper_leg_params_;
-  std::unique_ptr<placo_leg_ik::PlacoLegIkSolver> left_foot_leg_branch_solver_;
-  std::unique_ptr<placo_leg_ik::PlacoLegIkSolver> right_foot_leg_branch_solver_;
-  std::unique_ptr<placo_leg_ik::PlacoLegIkSolver> left_upper_leg_branch_solver_;
-  std::unique_ptr<placo_leg_ik::PlacoLegIkSolver> right_upper_leg_branch_solver_;
+  std::unique_ptr<FullIkThreadManager> thread_manager_;
+  std::unique_ptr<ArmIkGroup> arm_group_;
+  std::unique_ptr<LegPostureSolver> leg_posture_solver_;
+  std::unique_ptr<SupportPolygonFilter> support_filter_;
   std::unique_ptr<placo::model::RobotWrapper> robot_;
   std::set<std::string> available_frames_;
 
+  // Accepted state is the only state that may feed self-integration.
   bool initialized_ = false;
   bool accepted_arms_ = false;
-  bool accepted_legs_ = false;
-  std::string last_posture_event_status_ = "none";
-  std::vector<double> accepted_left_arm_positions_;
-  std::vector<double> accepted_right_arm_positions_;
-  std::vector<double> accepted_left_leg_positions_;
-  std::vector<double> accepted_right_leg_positions_;
-
-  mutable std::mutex mutex_;
-  std::condition_variable wakeup_;
-  std::thread worker_;
-  bool running_ = false;
-  bool has_input_ = false;
-  bool input_dirty_ = false;
-  FullIkInput latest_input_;
-  std::optional<FullIkOutput> latest_output_;
+  JointState accepted_positions_;
 };
 
 }  // namespace full_ik_solver

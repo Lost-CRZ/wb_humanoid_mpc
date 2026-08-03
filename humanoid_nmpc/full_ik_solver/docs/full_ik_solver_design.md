@@ -6,17 +6,29 @@
 
 The package is intentionally not a monolithic whole-body MPC-style QP. Each IK component solves its own local task, then the integration layer checks full-body support feasibility.
 
+## Global Coding Rules
+
+- This package is C++ object-oriented first. Solver ownership, accepted state, config loading, visualization, and ROS transport must stay in separate classes.
+- Do not add Python-like glue code or one long node file. `FullIkSolverNode` should stay ROS glue only; solver behavior belongs in solver/manager/worker classes.
+- Put class files under feature/layer directories instead of adding every class to the package root. Current layout uses `arm/`, `config/`, `input/`, `leg/`, `posture/`, `support/`, `threading/`, and `visualization/`.
+- Use enum-indexed containers such as `SideArray`/`LimbArray` for mirrored left/right or arm/leg data instead of adding duplicated member variables.
+- New solver data interfaces should be declared in headers so other packages can reuse them without depending on node implementation files.
+- A candidate IK result is never integrated until the owning class validates it and commits it as accepted state.
+
 ## Architecture
 
 - `pico_tf_broadcaster` remains external and publishes Pico controller/head TFs, retargeted G1 hand targets, and `/pico/buttons`.
+- `PicoButtonReceiver` owns Joy button parsing and consume-once command behavior. The ROS node only forwards Joy messages and consumes parsed button commands through the receiver API.
 - `PostureTargetManager` owns pelvis height commands, lateral stance spacing commands, stance foot `z`, and flat-foot target generation.
-- The left and right leg solvers run independently from the current base target to each stance foot target.
+- `LegPostureSolver` owns posture target generation, the left/right leg branch solvers, candidate validation, stance contact checks, and leg accepted-state commits.
 - The left and right arm solvers run independently from their wrist targets and optional elbow guide targets.
 - The full IK node merges the independent solver outputs into one full G1 state.
-- The support filter evaluates full-body CoM against the stance support polygon and can reject lower-priority updates when they would move CoM outside support.
+- `SupportPolygonFilter` owns support polygon construction, full-body CoM checks, arm update scaling, and arm accepted-state commits.
 - `FullIkConfigLoader` owns all YAML-backed ROS parameter loading and validation.
+- `FullIkThreadManager` owns the full-solver worker thread, input/output buffering, wakeup, synchronization, and shutdown.
+- `ArmIkGroup` owns the left/right arm worker subsystem and presents one arm-level API to the full solver.
 - `ArmIkWorker` owns one PlaCo arm solver, one target buffer, one accepted joint state, and one internal solving thread.
-- `FullIkSolver` owns leg IK, posture targets, arm workers, and the full-body support filter. It samples accepted arm states; it does not run arm IK inline.
+- `FullIkSolver` owns the solve-pass coordination, full-body kinematics model adapter, accepted joint buffers, arm group, leg posture solver, and support filter. It does not run arm, leg, or support algorithms inline.
 - `FullIkSolverNode` is ROS glue only: subscriptions, TF lookup, timers, visualization, and node-level self-integration.
 
 ## Runtime Flow
@@ -27,13 +39,13 @@ The package is intentionally not a monolithic whole-body MPC-style QP. Each IK c
    - `g1_left_hand_target`
    - `g1_right_hand_target`
 4. Submit the latest input snapshot to the solver thread.
-5. The solver thread updates posture targets from button commands.
-6. The solver thread runs independent left/right leg IK only when posture targets change.
+5. `LegPostureSolver` updates posture targets from button commands.
+6. `LegPostureSolver` runs independent left/right leg IK only when posture targets change.
 7. The solver thread transforms hand targets into the current torso frame and pushes them into independent arm workers.
 8. Arm workers continuously solve and reject bad candidates internally.
 9. The full solver samples the latest accepted arm states.
 10. Merge leg and arm joint outputs into a full 29-joint G1 state.
-11. Compute full-body CoM and support polygon.
+11. `SupportPolygonFilter` computes full-body CoM and support polygon.
 12. If support is valid, publish the candidate state.
 13. If support is invalid, hold lower-priority updates and publish a status warning.
 
