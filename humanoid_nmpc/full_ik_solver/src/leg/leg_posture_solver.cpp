@@ -16,15 +16,11 @@ LegPostureSolver::LegPostureSolver(const FullIkConfig & config)
 : config_(config),
   posture_targets_(config.posture)
 {
-  // Height commands solve contact->base. Spacing commands solve base->foot.
-  // Each side owns both branch solvers so no branch state is shared.
+  // Height and spacing commands both solve stance foot pose relative to the
+  // candidate pelvis pose. The published base target remains the single source
+  // of truth for pelvis height.
   for (const Side side : allSides()) {
-    LegBranchSolvers & side_branch = branch(side);
-    side_branch.foot_solver = std::make_unique<PlacoLegIkSolver>(config_.legParams(side));
-    side_branch.upper_params = config_.legParams(side);
-    side_branch.upper_params.ee_frame = config_.base_frame;
-    side_branch.upper_params.anchor_contact_frame = true;
-    side_branch.upper_solver = std::make_unique<PlacoLegIkSolver>(side_branch.upper_params);
+    bySide(leg_solvers_, side) = std::make_unique<PlacoLegIkSolver>(config_.legParams(side));
   }
 }
 
@@ -68,26 +64,17 @@ void LegPostureSolver::solve(
   SolverMonitor & monitor)
 {
   if (!targets.has_command) {
-    restoreAcceptedLegs(selected, accepted_positions, monitor);
+    restoreAcceptedLegs(selected, accepted_positions);
+    monitor.append("last_posture_event=" + last_posture_event_status_);
     return;
   }
-
-  const LegBranchMode branch_mode =
-    targets.has_height_command ? LegBranchMode::UpperTarget : LegBranchMode::FootTarget;
 
   SideArray<LimbIkResult> leg_result;
   SideArray<bool> leg_ok = {false, false};
   for (const Side side : allSides()) {
-    LegBranchSolvers & side_branch = branch(side);
-    std::unique_ptr<PlacoLegIkSolver> & solver =
-      targets.has_height_command ? side_branch.upper_solver : side_branch.foot_solver;
-    const placo_leg_ik::PlacoLegIkSolverParams & params =
-      targets.has_height_command ? side_branch.upper_params : config_.legParams(side);
-
     bySide(leg_result, side) = runLegIk(
-      solver,
-      params,
-      branch_mode,
+      bySide(leg_solvers_, side),
+      config_.legParams(side),
       seed.leg(side),
       targets.foot(side),
       targets.base_world);
@@ -101,7 +88,7 @@ void LegPostureSolver::solve(
 
   if (!bySide(leg_ok, Side::Left) || !bySide(leg_ok, Side::Right)) {
     targets = posture_targets_.acceptedTargets();
-    restoreAcceptedLegs(selected, accepted_positions, monitor);
+    restoreAcceptedLegs(selected, accepted_positions);
     monitor.append("posture rejected: leg IK");
     last_posture_event_status_ = monitor.text();
     return;
@@ -134,7 +121,7 @@ void LegPostureSolver::solve(
     monitor.append("posture accepted");
   } else {
     targets = posture_targets_.acceptedTargets();
-    restoreAcceptedLegs(selected, accepted_positions, monitor);
+    restoreAcceptedLegs(selected, accepted_positions);
     monitor.append(stance_ok ? "posture rejected: CoM outside support polygon" :
       "posture rejected: stance contact");
   }
@@ -143,13 +130,12 @@ void LegPostureSolver::solve(
 }
 
 // ============================================================================
-// Leg Branch IK
+// Leg IK
 // ============================================================================
 
 LegPostureSolver::LimbIkResult LegPostureSolver::runLegIk(
   std::unique_ptr<PlacoLegIkSolver> & solver,
   const placo_leg_ik::PlacoLegIkSolverParams & params,
-  LegBranchMode mode,
   const std::vector<double> & seed,
   const Eigen::Affine3d & foot_target_world,
   const Eigen::Affine3d & base_world)
@@ -164,12 +150,7 @@ LegPostureSolver::LimbIkResult LegPostureSolver::runLegIk(
     solver->setJointPositions(seed);
     result.seed_ee_pose = solver->currentEePose();
 
-    // UpperTarget expects contact->base, FootTarget expects base->foot.
-    // Both are local transforms so each PlaCo leg instance stays independent.
-    result.target_pose =
-      mode == LegBranchMode::UpperTarget ?
-      foot_target_world.inverse() * base_world :
-      base_world.inverse() * foot_target_world;
+    result.target_pose = base_world.inverse() * foot_target_world;
 
     solver->setTargetPose(result.target_pose);
     for (int i = 0; i < config_.leg_steps_per_tick; ++i) {
@@ -208,9 +189,15 @@ bool LegPostureSolver::candidateAccepted(
 
   const humanoid_ik_common::IkCandidateCheckResult check =
     humanoid_ik_common::IkCandidateValidator::validate(config_.leg_candidate_check, input);
-  if (!check.accepted) {
-    monitor.append(check.reason);
+  std::ostringstream stream;
+  stream << label << " max_delta=" << std::fixed << std::setprecision(4) << check.max_joint_delta
+         << " limit=" << config_.leg_candidate_check.max_joint_delta;
+  if (check.accepted) {
+    stream << " accepted";
+  } else {
+    stream << " rejected: " << check.reason;
   }
+  monitor.append(stream.str());
   return check.accepted;
 }
 
@@ -248,20 +235,13 @@ bool LegPostureSolver::stanceContactSatisfied(
 
 void LegPostureSolver::restoreAcceptedLegs(
   JointState & selected,
-  const JointState & accepted_positions,
-  SolverMonitor & monitor) const
+  const JointState & accepted_positions) const
 {
   if (accepted_legs_) {
     for (const Side side : allSides()) {
       selected.leg(side) = accepted_positions.leg(side);
     }
-    monitor.append("last_posture_event=" + last_posture_event_status_);
   }
-}
-
-LegPostureSolver::LegBranchSolvers & LegPostureSolver::branch(Side side)
-{
-  return bySide(branches_, side);
 }
 
 }  // namespace full_ik_solver

@@ -162,6 +162,10 @@ FullIkConfig FullIkConfigLoader::load()
   config.output_joint_state_topic = node_.declare_parameter<std::string>(
     "topics.output_joint_state", config.output_joint_state_topic);
   config.world_frame = node_.declare_parameter<std::string>("frames.world", config.world_frame);
+  config.use_anchor_relative_targets = node_.declare_parameter<bool>(
+    "pico_target.use_anchor_relative_targets", config.use_anchor_relative_targets);
+  config.target_anchor_frame = node_.declare_parameter<std::string>(
+    "pico_target.anchor_frame", config.target_anchor_frame);
 
   config.self_integrate_when_no_joint_state = node_.declare_parameter<bool>(
     "input.self_integrate_when_no_joint_state", config.self_integrate_when_no_joint_state);

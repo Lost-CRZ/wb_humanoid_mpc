@@ -44,13 +44,13 @@ LegTargetSet PostureTargetManager::update(
 
   double candidate_spacing = accepted_spacing_;
   double candidate_height = accepted_.base_world.translation().z();
-  std::string no_command_status = "no posture command";
+  std::string command_status = "no posture command";
   const bool has_command = applyButtons(
-    buttons, time, candidate_spacing, candidate_height, no_command_status);
+    buttons, time, candidate_spacing, candidate_height, command_status);
   if (!has_command) {
     LegTargetSet output = accepted_;
     output.has_command = false;
-    output.status = std::move(no_command_status);
+    output.status = std::move(command_status);
     return output;
   }
 
@@ -69,7 +69,7 @@ LegTargetSet PostureTargetManager::update(
     output.foot(side).translation().z() = accepted_.foot(side).translation().z();
     output.foot(side) = flattenRollPitch(output.foot(side));
   }
-  output.status = "posture candidate";
+  output.status = std::move(command_status);
   return output;
 }
 
@@ -130,9 +130,14 @@ bool PostureTargetManager::applyButtons(
     return false;
   }
 
-  if (!has_rising_edge && !debounced(time)) {
+  if (!has_rising_edge) {
+    status = "no new posture command";
+    return false;
+  }
+
+  if (!debounced(time)) {
     std::ostringstream stream;
-    stream << "posture waiting debounce dt=" << std::fixed << std::setprecision(4)
+    stream << "posture command ignored by debounce dt=" << std::fixed << std::setprecision(4)
            << (time - last_button_time_) << " limit=" << config_.button_debounce_s;
     status = stream.str();
     return false;
@@ -161,6 +166,7 @@ bool PostureTargetManager::applyButtons(
   spacing = std::clamp(spacing + spacing_delta, config_.min_foot_spacing, config_.max_foot_spacing);
   height = std::clamp(height + height_delta, config_.min_base_height, config_.max_base_height);
   last_button_time_ = time;
+  status = "posture command: " + postureCommandText(buttons);
   return true;
 }
 

@@ -6,7 +6,7 @@ maxDisplacementVelocityY            1.2;
 maxDeltaPelvisHeight                0.4;
 maxRotationVelocity                 1.0;
 
-defaultBaseHeight                           0.7925
+defaultBaseHeight                           0.8554
 
 defaultJointState
 {

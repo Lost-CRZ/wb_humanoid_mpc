@@ -18,8 +18,8 @@ if [ -f /opt/ros/jazzy/setup.bash ]; then
   . /opt/ros/jazzy/setup.bash
 fi
 
-if [ -f /wb_humanoid_mpc_ws/install/setup.bash ]; then
-  . /wb_humanoid_mpc_ws/install/setup.bash
+if [ -f /wb_humanoid_mpc_ws/install/local_setup.bash ]; then
+  . /wb_humanoid_mpc_ws/install/local_setup.bash
 fi
 
 parse_git_branch() {

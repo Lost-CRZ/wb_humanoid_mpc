@@ -104,8 +104,8 @@ EndEffectorDynamicsWeights EndEffectorDynamicsWeights::getWeights(const std::str
   weights.contactOrientationErrorWeight = vector3_t(orientation_x, orientation_y, orientation_z);
   weights.contactLinearVelocityErrorWeight = vector3_t(lin_velocity_x, lin_velocity_y, lin_velocity_z);
   weights.contactAngularVelocityErrorWeight = vector3_t(ang_velocity_x, ang_velocity_y, ang_velocity_z);
-  weights.contactLinearVelocityErrorWeight = vector3_t(lin_acceleration_x, lin_acceleration_y, lin_acceleration_z);
-  weights.contactAngularVelocityErrorWeight = vector3_t(ang_acceleration_x, ang_acceleration_y, ang_acceleration_z);
+  weights.contactLinearAccelerationErrorWeight = vector3_t(lin_acceleration_x, lin_acceleration_y, lin_acceleration_z);
+  weights.contactAngularAccelerationErrorWeight = vector3_t(ang_acceleration_x, ang_acceleration_y, ang_acceleration_z);
 
   return weights;
 }

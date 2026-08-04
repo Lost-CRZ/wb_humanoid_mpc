@@ -27,6 +27,7 @@ find_package(ocs2_sqp REQUIRED)
 find_package(ocs2_robotic_tools REQUIRED)
 find_package(humanoid_wb_mpc REQUIRED)
 find_package(ik_wb_mpc REQUIRED)
+find_package(full_ik_solver REQUIRED)
 find_package(ocs2_pinocchio_interface REQUIRED)
 find_package(humanoid_common_mpc_ros2 REQUIRED)
 find_package(mujoco_sim_interface REQUIRED)
@@ -85,6 +86,7 @@ set(dependencies
   ocs2_robotic_tools
   humanoid_wb_mpc
   ik_wb_mpc
+  full_ik_solver
   ocs2_pinocchio_interface
   humanoid_common_mpc_ros2
   mujoco_sim_interface
@@ -125,6 +127,30 @@ ament_target_dependencies(humanoid_wb_mpc_ik_sqp_node
   ${dependencies}
 )
 target_compile_options(humanoid_wb_mpc_ik_sqp_node PUBLIC ${FLAGS})
+
+# Full IK Sliding-Contact MPC Node
+add_executable(humanoid_wb_mpc_full_ik_sliding_sqp_node
+  src/WBMpcFullIkSlidingSqpNode.cpp
+)
+ament_target_dependencies(humanoid_wb_mpc_full_ik_sliding_sqp_node
+  ${dependencies}
+)
+target_link_libraries(humanoid_wb_mpc_full_ik_sliding_sqp_node
+  full_ik_solver::full_ik_solver_core
+)
+target_compile_options(humanoid_wb_mpc_full_ik_sliding_sqp_node PUBLIC ${FLAGS})
+
+# Pico Command Monitor Node
+add_executable(pico_command_monitor_node
+  src/PicoCommandMonitorNode.cpp
+)
+ament_target_dependencies(pico_command_monitor_node
+  ${dependencies}
+)
+target_link_libraries(pico_command_monitor_node
+  full_ik_solver::full_ik_solver_core
+)
+target_compile_options(pico_command_monitor_node PUBLIC ${FLAGS})
 
 # Pose Command Node
 add_executable(humanoid_wb_mpc_pose_command_node
@@ -177,6 +203,8 @@ target_compile_options(humanoid_wb_mpc_ik_sim PUBLIC ${FLAGS})
 install(TARGETS
   humanoid_wb_mpc_sqp_node
   humanoid_wb_mpc_ik_sqp_node
+  humanoid_wb_mpc_full_ik_sliding_sqp_node
+  pico_command_monitor_node
   humanoid_wb_mpc_dummy_sim_node
   humanoid_wb_mpc_pose_command_node
   humanoid_wb_mpc_sim
