@@ -33,6 +33,9 @@ struct BufferedIkWbMpcReferenceManagerConfig {
   bool integrateBaseVelocity = true;
   bool printTrackingMetrics = true;
   scalar_t trackingPrintPeriod = 1.0;
+  scalar_t startupMaxBasePositionError = 0.03;
+  scalar_t startupMaxJointRmse = 0.05;
+  scalar_t zeroCommandReferenceGate = 0.02;
 
   static BufferedIkWbMpcReferenceManagerConfig loadConfig(const std::string& infoFile,
                                                           const std::string& prefix,
@@ -80,6 +83,11 @@ class BufferedIkWbMpcReferenceManager final : public SwitchedModelReferenceManag
                               const scalar_array_t& times,
                               const std::vector<vector4_t>& velocityCommands,
                               size_t sampleIndex) const;
+  bool acceptStartupSample(const vector6_t& initialBasePose,
+                           const vector_t& initialQ,
+                           const vector6_t& sampleBasePose,
+                           const vector_t& sampleQ,
+                           const vector4_t& command) const;
   vector_t makeTargetState(const vector6_t& basePose,
                            const vector6_t& baseVelocity,
                            const vector_t& q,
@@ -88,6 +96,7 @@ class BufferedIkWbMpcReferenceManager final : public SwitchedModelReferenceManag
   std::shared_ptr<FullIkBufferedReference> fullIkReferencePtr_;
   BufferedIkWbMpcReferenceManagerConfig config_;
   mutable scalar_t lastTrackingPrintTime_ = -1.0e9;
+  mutable bool startupReferenceAccepted_ = false;
 };
 
 }  // namespace ocs2::humanoid::ik_wb_mpc

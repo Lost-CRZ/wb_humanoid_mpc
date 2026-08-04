@@ -47,6 +47,9 @@ class WBMpcSlidingContactInterface final : public RobotInterface {
     scalar_t wheelHeightOffset = 0.0;
     scalar_t rollPitchGainScale = 1.0;
     scalar_t zGainScale = 1.0;
+    scalar_t planarStabilizerWeight = 0.0;
+    scalar_t yawStabilizerWeight = 0.0;
+    scalar_t stabilizerCommandDisableThreshold = 0.02;
   };
 
   WBMpcSlidingContactInterface(const std::string& taskFile,

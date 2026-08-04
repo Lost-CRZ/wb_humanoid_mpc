@@ -28,6 +28,7 @@
 #include "humanoid_wb_mpc/constraint/ZeroAccelerationConstraintCppAd.h"
 #include "humanoid_wb_mpc/cost/EndEffectorDynamicsFootCost.h"
 #include "humanoid_wb_mpc/cost/JointTorqueCostCppAd.h"
+#include "humanoid_wb_mpc/cost/SlidingContactStabilizerCost.h"
 #include "humanoid_wb_mpc/dynamics/WBAccelDynamicsAD.h"
 #include "humanoid_wb_mpc/end_effector/PinocchioEndEffectorDynamicsCppAd.h"
 
@@ -153,6 +154,17 @@ void WBMpcSlidingContactInterface::setupOptimalControlProblem() {
                                                         *referenceManagerPtr_, footTrackingCostWeights, *pinocchioInterfacePtr_,
                                                         *eeDynamicsPtr, *mpcRobotModelADPtr_, contactIndex, footTrackingCostName,
                                                         modelSettings_)));
+
+    SlidingContactStabilizerCost::Config stabilizerConfig;
+    stabilizerConfig.xyWeight = slidingContactConfig_.planarStabilizerWeight;
+    stabilizerConfig.yawWeight = slidingContactConfig_.yawStabilizerWeight;
+    stabilizerConfig.commandDisableThreshold = slidingContactConfig_.stabilizerCommandDisableThreshold;
+    if (slidingContactConfig_.enabled && stabilizerConfig.enabled()) {
+      const std::string stabilizerCostName = footName + "_SlidingContactStabilizerCost";
+      problemPtr_->costPtr->add(stabilizerCostName, std::unique_ptr<StateInputCost>(new SlidingContactStabilizerCost(
+                                                *referenceManagerPtr_, stabilizerConfig, *pinocchioInterfacePtr_, *mpcRobotModelPtr_,
+                                                *mpcRobotModelADPtr_, contactIndex, stabilizerCostName, modelSettings_)));
+    }
   }
 
   problemPtr_->preComputationPtr.reset(
@@ -173,27 +185,26 @@ WBMpcSlidingContactInterface::SlidingContactConfig WBMpcSlidingContactInterface:
   boost::property_tree::read_info(taskFile_, pt);
   const std::string prefix = "sliding_wheel_contact.";
 
-  if (loadData::containsPtreeValueFind(pt, prefix + "enabled")) {
-    loadData::loadPtreeValue(pt, config.enabled, prefix + "enabled", verbose_);
-  }
-  if (loadData::containsPtreeValueFind(pt, prefix + "wheel_height_offset")) {
-    loadData::loadPtreeValue(pt, config.wheelHeightOffset, prefix + "wheel_height_offset", verbose_);
-  }
-  if (loadData::containsPtreeValueFind(pt, prefix + "roll_pitch_gain_scale")) {
-    loadData::loadPtreeValue(pt, config.rollPitchGainScale, prefix + "roll_pitch_gain_scale", verbose_);
-  }
-  if (loadData::containsPtreeValueFind(pt, prefix + "z_gain_scale")) {
-    loadData::loadPtreeValue(pt, config.zGainScale, prefix + "z_gain_scale", verbose_);
-  }
+  loadData::loadPtreeValue(pt, config.enabled, prefix + "enabled", verbose_);
+  loadData::loadPtreeValue(pt, config.wheelHeightOffset, prefix + "wheel_height_offset", verbose_);
+  loadData::loadPtreeValue(pt, config.rollPitchGainScale, prefix + "roll_pitch_gain_scale", verbose_);
+  loadData::loadPtreeValue(pt, config.zGainScale, prefix + "z_gain_scale", verbose_);
+  loadData::loadPtreeValue(pt, config.planarStabilizerWeight, prefix + "planar_stabilizer_weight", verbose_);
+  loadData::loadPtreeValue(pt, config.yawStabilizerWeight, prefix + "yaw_stabilizer_weight", verbose_);
+  loadData::loadPtreeValue(pt, config.stabilizerCommandDisableThreshold, prefix + "stabilizer_command_disable_threshold", verbose_);
 
-  if (config.zGainScale < 0.0 || config.rollPitchGainScale < 0.0) {
+  if (config.zGainScale < 0.0 || config.rollPitchGainScale < 0.0 || config.planarStabilizerWeight < 0.0 ||
+      config.yawStabilizerWeight < 0.0 || config.stabilizerCommandDisableThreshold < 0.0) {
     throw std::runtime_error("sliding_wheel_contact gain scales must be non-negative");
   }
 
   if (verbose_) {
     std::cerr << "[WBMpcSlidingContactInterface] sliding_contact_enabled=" << config.enabled
               << " wheel_height_offset=" << config.wheelHeightOffset << " z_gain_scale=" << config.zGainScale
-              << " roll_pitch_gain_scale=" << config.rollPitchGainScale << std::endl;
+              << " roll_pitch_gain_scale=" << config.rollPitchGainScale
+              << " planar_stabilizer_weight=" << config.planarStabilizerWeight
+              << " yaw_stabilizer_weight=" << config.yawStabilizerWeight
+              << " stabilizer_command_disable_threshold=" << config.stabilizerCommandDisableThreshold << std::endl;
   }
 
   return config;

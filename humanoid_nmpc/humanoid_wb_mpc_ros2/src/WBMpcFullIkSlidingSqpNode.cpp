@@ -74,6 +74,48 @@ double deadbandAxis(double value, double deadband) {
   return value;
 }
 
+std::unordered_map<std::string, double> mpcInitialJointMap(const vector_t& initialState, const std::vector<std::string>& mpcJointNames) {
+  std::unordered_map<std::string, double> values;
+  values.reserve(mpcJointNames.size());
+
+  const Eigen::Index jointStart = 6;
+  for (size_t i = 0; i < mpcJointNames.size(); ++i) {
+    const Eigen::Index stateIndex = jointStart + static_cast<Eigen::Index>(i);
+    if (stateIndex < initialState.size()) {
+      values[mpcJointNames[i]] = initialState[stateIndex];
+    }
+  }
+  return values;
+}
+
+void syncNamedJointValues(const std::vector<std::string>& names,
+                          const std::unordered_map<std::string, double>& values,
+                          std::vector<double>& output) {
+  if (output.size() != names.size()) {
+    output.assign(names.size(), 0.0);
+  }
+
+  for (size_t i = 0; i < names.size(); ++i) {
+    const std::unordered_map<std::string, double>::const_iterator valueIt = values.find(names[i]);
+    if (valueIt != values.end()) {
+      output[i] = valueIt->second;
+    }
+  }
+}
+
+void alignFullIkConfigWithMpcInitialState(full_ik_solver::FullIkConfig& fullIkConfig,
+                                         const vector_t& initialState,
+                                         const std::vector<std::string>& mpcJointNames) {
+  if (initialState.size() > 2) {
+    fullIkConfig.initial_base_height = initialState(2);
+  }
+
+  const std::unordered_map<std::string, double> initialJointValues = mpcInitialJointMap(initialState, mpcJointNames);
+  for (const full_ik_solver::Side side : full_ik_solver::allSides()) {
+    syncNamedJointValues(fullIkConfig.legParams(side).joint_names, initialJointValues, fullIkConfig.initialLegPositions(side));
+  }
+}
+
 geometry_msgs::msg::Pose eigenToPoseMsg(const Eigen::Affine3d& transform) {
   geometry_msgs::msg::Pose pose;
   pose.position.x = transform.translation().x();
@@ -327,6 +369,8 @@ class FullIkMpcRosInputBridge final {
   FullIkMpcRosInputBridge(rclcpp::Node& node,
                           const full_ik_solver::FullIkConfig& fullIkConfig,
                           const FullIkBufferedReferenceConfig& referenceConfig,
+                          const vector_t& initialState,
+                          const std::vector<std::string>& mpcJointNames,
                           std::shared_ptr<FullIkBufferedReference> fullIkReferencePtr)
       : node_(node),
         fullIkConfig_(fullIkConfig),
@@ -340,7 +384,7 @@ class FullIkMpcRosInputBridge final {
     }
 
     declareVelocityParameters();
-    initializeJointSeeds();
+    initializeJointSeeds(initialState, mpcJointNames);
 
     joySub_ = node_.create_subscription<sensor_msgs::msg::Joy>(
         fullIkConfig_.joy_topic, 10, [this](const sensor_msgs::msg::Joy::SharedPtr msg) { handleJoy(msg); });
@@ -486,10 +530,14 @@ class FullIkMpcRosInputBridge final {
     velocityAxisConfig_.deadband = declareAndGet<double>(node_, "pico_velocity.deadband", velocityAxisConfig_.deadband);
   }
 
-  void initializeJointSeeds() {
+  void initializeJointSeeds(const vector_t& initialState, const std::vector<std::string>& mpcJointNames) {
+    const std::unordered_map<std::string, double> initialJointValues = mpcInitialJointMap(initialState, mpcJointNames);
+
     for (const full_ik_solver::Side side : full_ik_solver::allSides()) {
       latestJointSeed_.leg(side) = fullIkConfig_.initialLegPositions(side);
       latestJointSeed_.arm(side).assign(fullIkConfig_.armParams(side).joint_names.size(), 0.0);
+      updateSubset(fullIkConfig_.legParams(side).joint_names, initialJointValues, latestJointSeed_.leg(side));
+      updateSubset(fullIkConfig_.armParams(side).joint_names, initialJointValues, latestJointSeed_.arm(side));
     }
   }
 
@@ -554,6 +602,7 @@ int main(int argc, char** argv) {
 
   full_ik_solver::FullIkConfigLoader fullIkConfigLoader(*nodeHandle);
   full_ik_solver::FullIkConfig fullIkConfig = fullIkConfigLoader.load();
+  alignFullIkConfigWithMpcInitialState(fullIkConfig, interface.getInitialState(), interface.modelSettings().mpcModelJointNames);
 
   const FullIkBufferedReferenceConfig bufferedReferenceConfig =
       FullIkBufferedReferenceConfig::load(taskFile, "ik_reference", interface.modelSettings().verboseCppAd);
@@ -564,7 +613,8 @@ int main(int argc, char** argv) {
       std::make_shared<FullIkBufferedReference>(bufferedReferenceConfig, fullIkConfig, interface.modelSettings().mpcModelJointNames);
   fullIkReference->start();
 
-  FullIkMpcRosInputBridge inputBridge(*nodeHandle, fullIkConfig, bufferedReferenceConfig, fullIkReference);
+  FullIkMpcRosInputBridge inputBridge(*nodeHandle, fullIkConfig, bufferedReferenceConfig, interface.getInitialState(),
+                                      interface.modelSettings().mpcModelJointNames, fullIkReference);
 
   std::shared_ptr<SwingTrajectoryPlanner> swingTrajectoryPlanner =
       std::make_shared<SwingTrajectoryPlanner>(loadSwingTrajectorySettings(taskFile, "swing_trajectory_config", false), N_CONTACTS);

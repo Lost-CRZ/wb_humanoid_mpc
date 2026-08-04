@@ -93,6 +93,7 @@ add_library(${PROJECT_NAME}
   src/cost/EndEffectorDynamicsCostHelpers.cpp
   src/cost/EndEffectorDynamicsQuadraticCost.cpp
   src/cost/EndEffectorDynamicsFootCost.cpp
+  src/cost/SlidingContactStabilizerCost.cpp
   src/cost/JointTorqueCostCppAd.cpp
   src/command/WBMpcTargetTrajectoriesCalculator.cpp
   src/mrt/WBMpcMrtJointController.cpp

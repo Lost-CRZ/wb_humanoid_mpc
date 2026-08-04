@@ -3,7 +3,7 @@ import os
 from ament_index_python.packages import get_package_share_directory
 
 import launch
-from launch.actions import DeclareLaunchArgument, ExecuteProcess, IncludeLaunchDescription
+from launch.actions import DeclareLaunchArgument, ExecuteProcess, IncludeLaunchDescription, TimerAction
 from launch.conditions import IfCondition
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import Command, LaunchConfiguration, PathJoinSubstitution, PythonExpression
@@ -26,7 +26,7 @@ def generate_launch_description():
     ld.add_action(
         DeclareLaunchArgument(
             "config_name",
-            default_value=os.path.join(g1_wb_mpc_dir, "config/mpc/task.info"),
+            default_value=os.path.join(g1_wb_mpc_dir, "config/mpc/task_full_ik_sliding.info"),
         )
     )
     ld.add_action(
@@ -111,6 +111,13 @@ def generate_launch_description():
     )
     ld.add_action(DeclareLaunchArgument("pico_monitor_terminal_title", default_value="Pico Command Monitor"))
     ld.add_action(DeclareLaunchArgument("pico_monitor_health_period", default_value="1.0"))
+    ld.add_action(
+        DeclareLaunchArgument(
+            "dummy_start_delay",
+            default_value="8.0",
+            description="Delay dummy sim startup so the MPC reset service and policy publisher are ready first.",
+        )
+    )
 
     launch_pico_in_terminal = IfCondition(
         PythonExpression(
@@ -337,16 +344,21 @@ def generate_launch_description():
         )
     )
     ld.add_action(
-        Node(
-            package="humanoid_wb_mpc_ros2",
-            executable="humanoid_wb_mpc_dummy_sim_node",
-            name="humanoid_wb_mpc_dummy_sim_node",
-            arguments=[
-                LaunchConfiguration("robot_name"),
-                LaunchConfiguration("config_name"),
-                LaunchConfiguration("target_command_file"),
-                LaunchConfiguration("description_name"),
-                LaunchConfiguration("target_gait_file"),
+        TimerAction(
+            period=LaunchConfiguration("dummy_start_delay"),
+            actions=[
+                Node(
+                    package="humanoid_wb_mpc_ros2",
+                    executable="humanoid_wb_mpc_dummy_sim_node",
+                    name="humanoid_wb_mpc_dummy_sim_node",
+                    arguments=[
+                        LaunchConfiguration("robot_name"),
+                        LaunchConfiguration("config_name"),
+                        LaunchConfiguration("target_command_file"),
+                        LaunchConfiguration("description_name"),
+                        LaunchConfiguration("target_gait_file"),
+                    ],
+                )
             ],
         )
     )

@@ -6,6 +6,8 @@
 #include <stdexcept>
 #include <utility>
 
+#include <boost/property_tree/info_parser.hpp>
+#include <boost/property_tree/ptree.hpp>
 #include <humanoid_common_mpc/gait/MotionPhaseDefinition.h>
 #include <ocs2_core/misc/LoadData.h>
 #include <rclcpp/rclcpp.hpp>
@@ -61,11 +63,20 @@ BufferedIkWbMpcReferenceManagerConfig BufferedIkWbMpcReferenceManagerConfig::loa
   loadData::loadCppDataType(infoFile, prefix + ".print_tracking_metrics", config.printTrackingMetrics);
   loadData::loadCppDataType(infoFile, prefix + ".tracking_print_period", config.trackingPrintPeriod);
 
+  boost::property_tree::ptree pt;
+  boost::property_tree::read_info(infoFile, pt);
+  loadData::loadPtreeValue(pt, config.startupMaxBasePositionError, prefix + ".startup_max_base_position_error", verbose);
+  loadData::loadPtreeValue(pt, config.startupMaxJointRmse, prefix + ".startup_max_joint_rmse", verbose);
+  loadData::loadPtreeValue(pt, config.zeroCommandReferenceGate, prefix + ".zero_command_reference_gate", verbose);
+
   if (verbose) {
     std::cerr << "[BufferedIkWbMpcReferenceManager] mpc_sample_hz=" << config.mpcSampleHz
               << " integrate_base_velocity=" << config.integrateBaseVelocity
               << " print_tracking_metrics=" << config.printTrackingMetrics
-              << " tracking_print_period=" << config.trackingPrintPeriod << std::endl;
+              << " tracking_print_period=" << config.trackingPrintPeriod
+              << " startup_max_base_position_error=" << config.startupMaxBasePositionError
+              << " startup_max_joint_rmse=" << config.startupMaxJointRmse
+              << " zero_command_reference_gate=" << config.zeroCommandReferenceGate << std::endl;
   }
 
   config.validate();
@@ -78,6 +89,9 @@ void BufferedIkWbMpcReferenceManagerConfig::validate() const {
   }
   if (trackingPrintPeriod <= 0.0) {
     throw std::runtime_error("BufferedIkWbMpcReferenceManagerConfig trackingPrintPeriod must be positive");
+  }
+  if (startupMaxBasePositionError < 0.0 || startupMaxJointRmse < 0.0 || zeroCommandReferenceGate < 0.0) {
+    throw std::runtime_error("BufferedIkWbMpcReferenceManagerConfig startup gates must be non-negative");
   }
 }
 
@@ -158,13 +172,20 @@ TargetTrajectories BufferedIkWbMpcReferenceManager::makeTargetTrajectories(scala
   inputTrajectory.reserve(ikTrajectory.timeTrajectory.size());
 
   for (size_t i = 0; i < ikTrajectory.timeTrajectory.size(); ++i) {
-    const bool sampleValid = i < ikTrajectory.validSamples.size() && ikTrajectory.validSamples[i];
+    bool useIkSample = i < ikTrajectory.validSamples.size() && ikTrajectory.validSamples[i];
 
     vector6_t basePose = initialBasePose;
     if (config_.integrateBaseVelocity) {
       basePose = integrateBasePose(initialBasePose, ikTrajectory.timeTrajectory, ikTrajectory.baseVelocityCommands, i);
     }
-    if (sampleValid && i < ikTrajectory.basePoseTrajectory.size()) {
+
+    const vector_t sampleQ = useIkSample && i < ikTrajectory.qTrajectory.size() ? resizeOrZero(ikTrajectory.qTrajectory[i], jointDim) : initialQ;
+    if (useIkSample && !startupReferenceAccepted_ && i < ikTrajectory.basePoseTrajectory.size()) {
+      const vector4_t command = i < ikTrajectory.baseVelocityCommands.size() ? ikTrajectory.baseVelocityCommands[i] : vector4_t::Zero();
+      useIkSample = acceptStartupSample(initialBasePose, initialQ, ikTrajectory.basePoseTrajectory[i], sampleQ, command);
+      startupReferenceAccepted_ = useIkSample;
+    }
+    if (useIkSample && i < ikTrajectory.basePoseTrajectory.size()) {
       basePose(2) = ikTrajectory.basePoseTrajectory[i](2);
       basePose(4) = ikTrajectory.basePoseTrajectory[i](4);
       basePose(5) = ikTrajectory.basePoseTrajectory[i](5);
@@ -179,8 +200,8 @@ TargetTrajectories BufferedIkWbMpcReferenceManager::makeTargetTrajectories(scala
       baseVelocity(3) = command(3);
     }
 
-    const vector_t q = sampleValid && i < ikTrajectory.qTrajectory.size() ? resizeOrZero(ikTrajectory.qTrajectory[i], jointDim) : initialQ;
-    const vector_t dq = sampleValid && i < ikTrajectory.dqTrajectory.size() ? resizeOrZero(ikTrajectory.dqTrajectory[i], jointDim) : initialDq;
+    const vector_t q = useIkSample ? sampleQ : initialQ;
+    const vector_t dq = useIkSample && i < ikTrajectory.dqTrajectory.size() ? resizeOrZero(ikTrajectory.dqTrajectory[i], jointDim) : initialDq;
 
     stateTrajectory.push_back(makeTargetState(basePose, baseVelocity, q, dq));
     inputTrajectory.push_back(vector_t::Zero(mpcRobotModelPtr_->getInputDim()));
@@ -269,6 +290,25 @@ vector6_t BufferedIkWbMpcReferenceManager::integrateBasePose(const vector6_t& in
   }
 
   return pose;
+}
+
+bool BufferedIkWbMpcReferenceManager::acceptStartupSample(const vector6_t& initialBasePose,
+                                                         const vector_t& initialQ,
+                                                         const vector6_t& sampleBasePose,
+                                                         const vector_t& sampleQ,
+                                                         const vector4_t& command) const {
+  const scalar_t commandNorm = std::sqrt(command(0) * command(0) + command(1) * command(1) + command(3) * command(3));
+  if (commandNorm > config_.zeroCommandReferenceGate) {
+    return true;
+  }
+
+  const scalar_t basePositionError = (sampleBasePose.head<3>() - initialBasePose.head<3>()).norm();
+  scalar_t jointRmse = 0.0;
+  if (initialQ.size() > 0 && sampleQ.size() == initialQ.size()) {
+    jointRmse = std::sqrt((sampleQ - initialQ).squaredNorm() / static_cast<scalar_t>(initialQ.size()));
+  }
+
+  return basePositionError <= config_.startupMaxBasePositionError && jointRmse <= config_.startupMaxJointRmse;
 }
 
 vector_t BufferedIkWbMpcReferenceManager::makeTargetState(const vector6_t& basePose,
