@@ -1,3 +1,4 @@
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <memory>
@@ -134,6 +135,8 @@ geometry_msgs::msg::Pose eigenToPoseMsg(const Eigen::Affine3d& transform) {
 struct PicoTargetSnapshot {
   full_ik_solver::OptionalPoseSet hand;
   full_ik_solver::OptionalPoseSet elbow;
+  full_ik_solver::OptionalPoseSet handForIk;
+  full_ik_solver::OptionalPoseSet elbowForIk;
 };
 
 }  // namespace
@@ -268,15 +271,18 @@ class PicoInputMonitor final {
         enabled_(enabled) {
   }
 
-  void recordJoy(const rclcpp::Time& stamp, size_t axisCount, size_t buttonCount) {
+  void recordJoy(const rclcpp::Time& stamp, const sensor_msgs::msg::Joy& joy) {
     if (!enabled_) {
       return;
     }
 
     std::lock_guard<std::mutex> lock(mutex_);
     lastJoyTime_ = stamp;
-    axisCount_ = axisCount;
-    buttonCount_ = buttonCount;
+    axisCount_ = joy.axes.size();
+    buttonCount_ = joy.buttons.size();
+    for (size_t i = 0; i < rawAxes_.size(); ++i) {
+      rawAxes_[i] = axisValue(joy, static_cast<int>(i));
+    }
     receivedJoy_ = true;
     ++joyCount_;
   }
@@ -305,6 +311,7 @@ class PicoInputMonitor final {
     size_t joyCount = 0;
     size_t axisCount = 0;
     size_t buttonCount = 0;
+    std::array<double, 4> rawAxes{};
     {
       std::lock_guard<std::mutex> lock(mutex_);
       receivedJoy = receivedJoy_;
@@ -312,6 +319,7 @@ class PicoInputMonitor final {
       joyCount = joyCount_;
       axisCount = axisCount_;
       buttonCount = buttonCount_;
+      rawAxes = rawAxes_;
     }
 
     if (!receivedJoy) {
@@ -321,9 +329,10 @@ class PicoInputMonitor final {
     }
 
     RCLCPP_INFO_THROTTLE(node_.get_logger(), *node_.get_clock(), 2000,
-                         "pico pipeline: joy_age=%.3fs count=%zu axes=%zu buttons=%zu hand_tf=%zu/2 elbow_tf=%zu/2 base_cmd=(%.3f, %.3f, %.3f)",
-                         joyAge, joyCount, axisCount, buttonCount, countTargets(targets.hand), countTargets(targets.elbow), baseCommand(0),
-                         baseCommand(1), baseCommand(3));
+                         "pico pipeline: joy_age=%.3fs count=%zu axes=%zu buttons=%zu raw_axes=(%.3f, %.3f, %.3f, %.3f) "
+                         "hand_tf=%zu/2 elbow_tf=%zu/2 base_cmd=(%.3f, %.3f, %.3f)",
+                         joyAge, joyCount, axisCount, buttonCount, rawAxes[0], rawAxes[1], rawAxes[2], rawAxes[3],
+                         countTargets(targets.hand), countTargets(targets.elbow), baseCommand(0), baseCommand(1), baseCommand(3));
   }
 
  private:
@@ -346,6 +355,7 @@ class PicoInputMonitor final {
   size_t joyCount_ = 0;
   size_t axisCount_ = 0;
   size_t buttonCount_ = 0;
+  std::array<double, 4> rawAxes_{};
   bool receivedJoy_ = false;
 };
 
@@ -419,7 +429,7 @@ class FullIkMpcRosInputBridge final {
       receivedJoy_ = true;
     }
 
-    inputMonitor_.recordJoy(node_.now(), msg->axes.size(), msg->buttons.size());
+    inputMonitor_.recordJoy(node_.now(), *msg);
   }
 
   void handleJointState(const sensor_msgs::msg::JointState::SharedPtr msg) {
@@ -465,9 +475,10 @@ class FullIkMpcRosInputBridge final {
     }
 
     for (const full_ik_solver::Side side : full_ik_solver::allSides()) {
-      input.handTarget(side) = targets.hand[full_ik_solver::sideIndex(side)];
-      input.elbowTarget(side) = targets.elbow[full_ik_solver::sideIndex(side)];
+      input.handTarget(side) = targets.handForIk[full_ik_solver::sideIndex(side)];
+      input.elbowTarget(side) = targets.elbowForIk[full_ik_solver::sideIndex(side)];
     }
+    input.targets_are_anchor_relative = fullIkConfig_.use_anchor_relative_targets && !fullIkConfig_.target_anchor_frame.empty();
     input.time = node_.now().seconds();
     return input;
   }
@@ -480,7 +491,7 @@ class FullIkMpcRosInputBridge final {
 
     vector4_t command = vector4_t::Zero();
     command(0) = velocityAxisConfig_.scale(0) * deadbandAxis(axisValue(latestJoy_, velocityAxisConfig_.vx), velocityAxisConfig_.deadband);
-    command(1) = velocityAxisConfig_.scale(1) * deadbandAxis(axisValue(latestJoy_, velocityAxisConfig_.vy), velocityAxisConfig_.deadband);
+    command(1) = -velocityAxisConfig_.scale(1) * deadbandAxis(axisValue(latestJoy_, velocityAxisConfig_.vy), velocityAxisConfig_.deadband);
     command(2) = velocityAxisConfig_.scale(2) * deadbandAxis(axisValue(latestJoy_, velocityAxisConfig_.height), velocityAxisConfig_.deadband);
     command(3) = velocityAxisConfig_.scale(3) * deadbandAxis(axisValue(latestJoy_, velocityAxisConfig_.yaw), velocityAxisConfig_.deadband);
     return command;
@@ -493,25 +504,83 @@ class FullIkMpcRosInputBridge final {
   PicoTargetSnapshot snapshotTargets() const {
     PicoTargetSnapshot targets;
     for (const full_ik_solver::Side side : full_ik_solver::allSides()) {
-      targets.hand[full_ik_solver::sideIndex(side)] = lookupTarget(fullIkConfig_.handTargetFrame(side));
-      targets.elbow[full_ik_solver::sideIndex(side)] = lookupTarget(fullIkConfig_.elbowTargetFrame(side));
+      const std::string& handFrame = fullIkConfig_.handTargetFrame(side);
+      const std::string& elbowFrame = fullIkConfig_.elbowTargetFrame(side);
+      targets.hand[full_ik_solver::sideIndex(side)] = lookupWorldVisibleTarget(handFrame);
+      targets.elbow[full_ik_solver::sideIndex(side)] = lookupWorldVisibleTarget(elbowFrame);
+      targets.handForIk[full_ik_solver::sideIndex(side)] = lookupIkTarget(handFrame);
+      targets.elbowForIk[full_ik_solver::sideIndex(side)] = lookupIkTarget(elbowFrame);
     }
     return targets;
   }
 
-  std::optional<Eigen::Affine3d> lookupTarget(const std::string& frame) const {
+  std::optional<Eigen::Affine3d> lookupWorldVisibleTarget(const std::string& frame) const {
+    if (fullIkConfig_.use_anchor_relative_targets && !fullIkConfig_.target_anchor_frame.empty()) {
+      const std::optional<Eigen::Affine3d> anchoredTarget = lookupWorldFromAnchorTarget(frame);
+      if (anchoredTarget.has_value()) {
+        return anchoredTarget;
+      }
+    }
+
+    return lookupWorldTarget(frame);
+  }
+
+  std::optional<Eigen::Affine3d> lookupIkTarget(const std::string& frame) const {
+    if (fullIkConfig_.use_anchor_relative_targets && !fullIkConfig_.target_anchor_frame.empty()) {
+      return lookupAnchorTarget(frame);
+    }
+    return lookupWorldTarget(frame);
+  }
+
+  std::optional<Eigen::Affine3d> lookupWorldFromAnchorTarget(const std::string& frame) const {
+    try {
+      const std::optional<Eigen::Affine3d> anchorToTarget = lookupAnchorTarget(frame);
+      if (!anchorToTarget.has_value()) {
+        return std::nullopt;
+      }
+
+      const geometry_msgs::msg::TransformStamped worldToAnchor =
+          tfBuffer_.lookupTransform(fullIkConfig_.world_frame, fullIkConfig_.target_anchor_frame, tf2::TimePointZero);
+      if (!isFreshTransform(worldToAnchor)) {
+        return std::nullopt;
+      }
+
+      return transformMsgToEigen(worldToAnchor) * anchorToTarget.value();
+    } catch (const tf2::TransformException&) {
+      return std::nullopt;
+    }
+  }
+
+  std::optional<Eigen::Affine3d> lookupAnchorTarget(const std::string& frame) const {
+    try {
+      const geometry_msgs::msg::TransformStamped anchorToTarget =
+          tfBuffer_.lookupTransform(fullIkConfig_.target_anchor_frame, frame, tf2::TimePointZero);
+      if (!isFreshTransform(anchorToTarget)) {
+        return std::nullopt;
+      }
+      return transformMsgToEigen(anchorToTarget);
+    } catch (const tf2::TransformException&) {
+      return std::nullopt;
+    }
+  }
+
+  std::optional<Eigen::Affine3d> lookupWorldTarget(const std::string& frame) const {
     try {
       const geometry_msgs::msg::TransformStamped tf = tfBuffer_.lookupTransform(fullIkConfig_.world_frame, frame, tf2::TimePointZero);
-      if (tf.header.stamp.sec != 0 || tf.header.stamp.nanosec != 0) {
-        const rclcpp::Time stamp(tf.header.stamp);
-        if ((node_.now() - stamp).seconds() > fullIkConfig_.target_timeout_s) {
-          return std::nullopt;
-        }
+      if (!isFreshTransform(tf)) {
+        return std::nullopt;
       }
       return transformMsgToEigen(tf);
     } catch (const tf2::TransformException&) {
       return std::nullopt;
     }
+  }
+
+  bool isFreshTransform(const geometry_msgs::msg::TransformStamped& tf) const {
+    if (tf.header.stamp.sec == 0 && tf.header.stamp.nanosec == 0) {
+      return true;
+    }
+    return (node_.now() - rclcpp::Time(tf.header.stamp)).seconds() <= fullIkConfig_.target_timeout_s;
   }
 
   // --------------------------------------------------------------------------

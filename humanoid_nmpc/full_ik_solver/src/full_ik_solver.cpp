@@ -142,11 +142,13 @@ void FullIkSolver::updateArmStage(
 {
   setRobotState(targets.base_world, selected);
   const Eigen::Affine3d torso_world = frame(config_.torso_frame).value_or(Eigen::Affine3d::Identity());
+  const std::optional<Eigen::Affine3d> anchor_world =
+    input.targets_are_anchor_relative ? frame(config_.target_anchor_frame) : std::nullopt;
 
   // Arm workers run independently. This stage only updates targets and samples
   // their latest internally accepted joint positions.
   const SideArray<std::string> arm_status =
-    arm_group_->updateTargetsAndSample(input, torso_world, seed, selected);
+    arm_group_->updateTargetsAndSample(input, torso_world, anchor_world, seed, selected);
   for (const Side side : allSides()) {
     monitor.append(sideName(side) + "_arm=" + bySide(arm_status, side));
   }

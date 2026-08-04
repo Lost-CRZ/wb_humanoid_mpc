@@ -89,6 +89,10 @@
       left_elbow_target: g1_left_elbow_target
       right_elbow_target: g1_right_elbow_target
 
+    pico_target:
+      use_anchor_relative_targets: true
+      anchor_frame: mid360_link
+
     input:
       target_timeout_s: 0.4
       joint_state_timeout_s: 0.5

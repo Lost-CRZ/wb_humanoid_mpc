@@ -477,6 +477,10 @@ ik_reference
   buffer_duration           2.0
   stale_timeout             0.25
   hold_on_stale             true
+  base_velocity_accel_limit_vx      0.2
+  base_velocity_accel_limit_vy      0.2
+  base_velocity_accel_limit_height  0.3
+  base_velocity_accel_limit_yaw     0.5
   integrate_base_velocity   true
   print_tracking_metrics    true
   tracking_print_period     1.0

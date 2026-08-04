@@ -128,8 +128,11 @@ class PicoCommandMonitor final : public rclcpp::Node {
 
     const vector4_t baseCommand = baseVelocityCommand(latestJoy_);
     const double joyAge = (now() - lastJoyTime_).seconds();
-    RCLCPP_INFO(get_logger(), "pico pipeline: joy_age=%.3fs count=%zu axes=%zu buttons=%zu base_cmd=(%.3f, %.3f, %.3f)",
-                joyAge, joyCount_, latestJoy_.axes.size(), latestJoy_.buttons.size(), baseCommand(0), baseCommand(1), baseCommand(3));
+    RCLCPP_INFO(get_logger(),
+                "pico pipeline: joy_age=%.3fs count=%zu axes=%zu buttons=%zu raw_axes=(%.3f, %.3f, %.3f, %.3f) "
+                "base_cmd=(%.3f, %.3f, %.3f)",
+                joyAge, joyCount_, latestJoy_.axes.size(), latestJoy_.buttons.size(), axisValue(latestJoy_, 0), axisValue(latestJoy_, 1),
+                axisValue(latestJoy_, 2), axisValue(latestJoy_, 3), baseCommand(0), baseCommand(1), baseCommand(3));
   }
 
   vector4_t baseVelocityCommand(const sensor_msgs::msg::Joy& joy) const {

@@ -36,9 +36,11 @@ struct FullIkBufferedReferenceConfig {
   scalar_t bufferDuration = 2.0;
   scalar_t staleTimeout = 0.25;
   bool holdOnStale = true;
+  vector4_t baseVelocityAccelerationLimit = vector4_t::Zero();
 
   static FullIkBufferedReferenceConfig load(const std::string& infoFile, const std::string& prefix, bool verbose);
   void validate() const;
+  bool hasBaseVelocityAccelerationLimit() const;
 };
 
 /**
@@ -139,6 +141,7 @@ class FullIkBufferedReference {
   void buildJointLookup();
   void bufferLoop();
   void commitLatestOutput(scalar_t sampleTime, const full_ik_solver::FullIkOutput& output, const vector4_t& baseVelocityCommand);
+  vector4_t limitBaseVelocityCommand(const vector4_t& targetCommand, scalar_t sampleTime);
   FullIkReferenceSample makeSample(scalar_t sampleTime,
                                    const full_ik_solver::FullIkOutput& output,
                                    const vector4_t& baseVelocityCommand) const;
@@ -157,6 +160,8 @@ class FullIkBufferedReference {
   FullIkPicoCommand latestCommand_;
   std::deque<FullIkReferenceSample> buffer_;
   std::string latestStatus_;
+  vector4_t limitedBaseVelocityCommand_ = vector4_t::Zero();
+  bool hasLimitedBaseVelocityCommand_ = false;
 
   std::unique_ptr<full_ik_solver::FullIkSolver> solver_;
   std::atomic_bool running_{false};

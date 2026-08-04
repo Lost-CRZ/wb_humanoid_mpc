@@ -248,6 +248,8 @@ struct FullIkConfig
   std::string joint_state_topic = "/joint_states";
   std::string output_joint_state_topic = "/joint_states";
   std::string world_frame = "world";
+  bool use_anchor_relative_targets = true;
+  std::string target_anchor_frame = "mid360_link";
   TargetFrameSet hand_target_frame = {
     "g1_left_hand_target",
     "g1_right_hand_target",
@@ -330,6 +332,7 @@ struct FullIkInput
   JointState seed;
   OptionalPoseSet hand_target_world;
   OptionalPoseSet elbow_target_world;
+  bool targets_are_anchor_relative = false;
   double time = 0.0;
 
   const std::vector<double> & armSeed(Side side) const

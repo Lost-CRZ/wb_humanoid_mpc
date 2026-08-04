@@ -43,6 +43,7 @@ void ArmIkGroup::stop()
 SideArray<std::string> ArmIkGroup::updateTargetsAndSample(
   const FullIkInput & input,
   const Eigen::Affine3d & torso_world,
+  const std::optional<Eigen::Affine3d> & anchor_world,
   const JointState & seed,
   JointState & selected)
 {
@@ -55,11 +56,12 @@ SideArray<std::string> ArmIkGroup::updateTargetsAndSample(
 
     const std::optional<Eigen::Affine3d> hand_target =
       input.handTarget(side).has_value() ?
-      std::optional<Eigen::Affine3d>(world_torso * input.handTarget(side).value()) :
+      std::optional<Eigen::Affine3d>(world_torso * anchor_world.value_or(Eigen::Affine3d::Identity()) * input.handTarget(side).value()) :
       std::nullopt;
     const std::optional<Eigen::Vector3d> elbow_target =
       input.elbowTarget(side).has_value() ?
-      std::optional<Eigen::Vector3d>((world_torso * input.elbowTarget(side).value()).translation()) :
+      std::optional<Eigen::Vector3d>(
+        (world_torso * anchor_world.value_or(Eigen::Affine3d::Identity()) * input.elbowTarget(side).value()).translation()) :
       std::nullopt;
 
     side_worker.setTarget(hand_target, elbow_target);

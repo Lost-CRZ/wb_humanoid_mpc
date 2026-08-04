@@ -1,6 +1,7 @@
 #pragma once
 
 #include <memory>
+#include <optional>
 #include <string>
 
 #include <Eigen/Geometry>
@@ -41,6 +42,7 @@ public:
   SideArray<std::string> updateTargetsAndSample(
     const FullIkInput & input,
     const Eigen::Affine3d & torso_world,
+    const std::optional<Eigen::Affine3d> & anchor_world,
     const JointState & seed,
     JointState & selected);
 

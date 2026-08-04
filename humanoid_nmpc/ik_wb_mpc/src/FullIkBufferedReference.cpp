@@ -20,6 +20,16 @@ scalar_t safeSampleDt(scalar_t hz) {
   return 1.0 / hz;
 }
 
+scalar_t limitRateStep(scalar_t current, scalar_t target, scalar_t accelerationLimit, scalar_t dt) {
+  if (accelerationLimit <= 0.0 || dt <= 0.0) {
+    return target;
+  }
+
+  const scalar_t maxStep = accelerationLimit * dt;
+  const scalar_t error = target - current;
+  return current + std::clamp(error, -maxStep, maxStep);
+}
+
 }  // namespace
 
 // ============================================================================
@@ -37,11 +47,16 @@ FullIkBufferedReferenceConfig FullIkBufferedReferenceConfig::load(const std::str
   loadData::loadCppDataType(infoFile, prefix + ".buffer_duration", config.bufferDuration);
   loadData::loadCppDataType(infoFile, prefix + ".stale_timeout", config.staleTimeout);
   loadData::loadCppDataType(infoFile, prefix + ".hold_on_stale", config.holdOnStale);
+  loadData::loadCppDataType(infoFile, prefix + ".base_velocity_accel_limit_vx", config.baseVelocityAccelerationLimit(0));
+  loadData::loadCppDataType(infoFile, prefix + ".base_velocity_accel_limit_vy", config.baseVelocityAccelerationLimit(1));
+  loadData::loadCppDataType(infoFile, prefix + ".base_velocity_accel_limit_height", config.baseVelocityAccelerationLimit(2));
+  loadData::loadCppDataType(infoFile, prefix + ".base_velocity_accel_limit_yaw", config.baseVelocityAccelerationLimit(3));
 
   if (verbose) {
     std::cerr << "[FullIkBufferedReference] pico_input_hz=" << config.picoInputHz << " ik_solver_hz=" << config.ikSolverHz
               << " mpc_sample_hz=" << config.mpcSampleHz << " buffer_duration=" << config.bufferDuration
-              << " stale_timeout=" << config.staleTimeout << " hold_on_stale=" << config.holdOnStale << std::endl;
+              << " stale_timeout=" << config.staleTimeout << " hold_on_stale=" << config.holdOnStale
+              << " base_velocity_accel_limit=(" << config.baseVelocityAccelerationLimit.transpose() << ")" << std::endl;
   }
 
   config.validate();
@@ -55,6 +70,15 @@ void FullIkBufferedReferenceConfig::validate() const {
   if (bufferDuration <= 0.0 || staleTimeout < 0.0) {
     throw std::runtime_error("FullIkBufferedReferenceConfig buffer duration must be positive and stale timeout non-negative");
   }
+  for (Eigen::Index i = 0; i < baseVelocityAccelerationLimit.size(); ++i) {
+    if (baseVelocityAccelerationLimit(i) < 0.0) {
+      throw std::runtime_error("FullIkBufferedReferenceConfig base velocity acceleration limits must be non-negative");
+    }
+  }
+}
+
+bool FullIkBufferedReferenceConfig::hasBaseVelocityAccelerationLimit() const {
+  return (baseVelocityAccelerationLimit.array() > 0.0).any();
 }
 
 // ============================================================================
@@ -235,7 +259,8 @@ void FullIkBufferedReference::commitLatestOutput(scalar_t sampleTime,
     }
   }
 
-  FullIkReferenceSample sample = makeSample(adjustedSampleTime, output, baseVelocityCommand);
+  const vector4_t limitedBaseVelocityCommand = limitBaseVelocityCommand(baseVelocityCommand, adjustedSampleTime);
+  FullIkReferenceSample sample = makeSample(adjustedSampleTime, output, limitedBaseVelocityCommand);
 
   if (!sample.valid) {
     std::lock_guard<std::mutex> lock(mutex_);
@@ -255,6 +280,29 @@ void FullIkBufferedReference::commitLatestOutput(scalar_t sampleTime,
     latestStatus_ = buffer_.back().status;
     trimBuffer();
   }
+}
+
+vector4_t FullIkBufferedReference::limitBaseVelocityCommand(const vector4_t& targetCommand, scalar_t sampleTime) {
+  if (!config_.hasBaseVelocityAccelerationLimit()) {
+    return targetCommand;
+  }
+
+  std::lock_guard<std::mutex> lock(mutex_);
+  scalar_t previousSampleTime = sampleTime - safeSampleDt(config_.picoInputHz);
+  if (!buffer_.empty()) {
+    previousSampleTime = buffer_.back().time;
+  }
+  const scalar_t dt = std::max(sampleTime - previousSampleTime, static_cast<scalar_t>(1.0e-6));
+
+  const vector4_t currentCommand = hasLimitedBaseVelocityCommand_ ? limitedBaseVelocityCommand_ : vector4_t::Zero();
+  vector4_t limitedCommand = targetCommand;
+  for (Eigen::Index i = 0; i < limitedCommand.size(); ++i) {
+    limitedCommand(i) = limitRateStep(currentCommand(i), targetCommand(i), config_.baseVelocityAccelerationLimit(i), dt);
+  }
+
+  limitedBaseVelocityCommand_ = limitedCommand;
+  hasLimitedBaseVelocityCommand_ = true;
+  return limitedCommand;
 }
 
 FullIkReferenceSample FullIkBufferedReference::makeSample(scalar_t sampleTime,
