@@ -157,10 +157,9 @@ void WBMpcSlidingContactInterface::setupOptimalControlProblem() {
 
     SlidingContactStabilizerCost::Config stabilizerConfig;
     stabilizerConfig.xyWeight = slidingContactConfig_.planarStabilizerWeight;
-    stabilizerConfig.yawWeight = slidingContactConfig_.yawStabilizerWeight;
     stabilizerConfig.commandDisableThreshold = slidingContactConfig_.stabilizerCommandDisableThreshold;
     if (slidingContactConfig_.enabled && stabilizerConfig.enabled()) {
-      const std::string stabilizerCostName = footName + "_SlidingContactStabilizerCost";
+      const std::string stabilizerCostName = footName + "_SlidingContactXyStabilizerCost";
       problemPtr_->costPtr->add(stabilizerCostName, std::unique_ptr<StateInputCost>(new SlidingContactStabilizerCost(
                                                 *referenceManagerPtr_, stabilizerConfig, *pinocchioInterfacePtr_, *mpcRobotModelPtr_,
                                                 *mpcRobotModelADPtr_, contactIndex, stabilizerCostName, modelSettings_)));
@@ -190,11 +189,10 @@ WBMpcSlidingContactInterface::SlidingContactConfig WBMpcSlidingContactInterface:
   loadData::loadPtreeValue(pt, config.rollPitchGainScale, prefix + "roll_pitch_gain_scale", verbose_);
   loadData::loadPtreeValue(pt, config.zGainScale, prefix + "z_gain_scale", verbose_);
   loadData::loadPtreeValue(pt, config.planarStabilizerWeight, prefix + "planar_stabilizer_weight", verbose_);
-  loadData::loadPtreeValue(pt, config.yawStabilizerWeight, prefix + "yaw_stabilizer_weight", verbose_);
   loadData::loadPtreeValue(pt, config.stabilizerCommandDisableThreshold, prefix + "stabilizer_command_disable_threshold", verbose_);
 
   if (config.zGainScale < 0.0 || config.rollPitchGainScale < 0.0 || config.planarStabilizerWeight < 0.0 ||
-      config.yawStabilizerWeight < 0.0 || config.stabilizerCommandDisableThreshold < 0.0) {
+      config.stabilizerCommandDisableThreshold < 0.0) {
     throw std::runtime_error("sliding_wheel_contact gain scales must be non-negative");
   }
 
@@ -203,7 +201,6 @@ WBMpcSlidingContactInterface::SlidingContactConfig WBMpcSlidingContactInterface:
               << " wheel_height_offset=" << config.wheelHeightOffset << " z_gain_scale=" << config.zGainScale
               << " roll_pitch_gain_scale=" << config.rollPitchGainScale
               << " planar_stabilizer_weight=" << config.planarStabilizerWeight
-              << " yaw_stabilizer_weight=" << config.yawStabilizerWeight
               << " stabilizer_command_disable_threshold=" << config.stabilizerCommandDisableThreshold << std::endl;
   }
 

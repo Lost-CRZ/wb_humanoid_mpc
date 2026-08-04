@@ -207,13 +207,13 @@ Q
   (5,5)  20.0   ; theta_base_x
 
 ;; Joint Positions ;;
-  (6,6)    0.05      ; left_hip_pitch_joint
+  (6,6)    0.5      ; left_hip_pitch_joint
   (7,7)    0.5       ; left_hip_roll_joint
   (8,8)    0.2       ; left_hip_yaw_joint
   (9,9)    0.1       ; left_knee_joint
   (10,10)  0.1      ; left_ankle_pitch_joint
   (11,11)  0.1       ; left_ankle_roll_joint
-  (12,12)  0.05      ; right_hip_pitch_joint
+  (12,12)  0.5      ; right_hip_pitch_joint
   (13,13)  0.5       ; right_hip_roll_joint
   (14,14)  0.2       ; right_hip_yaw_joint
   (15,15)  0.1       ; right_knee_joint
@@ -240,13 +240,13 @@ Q
   (34,34) 3.0 ; omega_base_x
 
 ;; Joint Velocities ;;
-  (35,35)  0.001      ; left_hip_pitch_joint
+  (35,35)  0.005      ; left_hip_pitch_joint
   (36,36)  0.005      ; left_hip_roll_joint
   (37,37)  0.001      ; left_hip_yaw_joint
   (38,38)  0.001      ; left_knee_joint
   (39,39)  0.001      ; left_ankle_pitch_joint
   (40,40)  0.001      ; left_ankle_roll_joint
-  (41,41)  0.001      ; right_hip_pitch_joint
+  (41,41)  0.005      ; right_hip_pitch_joint
   (42,42)  0.005      ; right_hip_roll_joint
   (43,43)  0.001      ; right_hip_yaw_joint
   (44,44)  0.001      ; right_knee_joint
@@ -272,14 +272,14 @@ R
   scaling 1e-3
 
   ;; Feet Contact Forces: [LF, RF, LH, RH] ;;
-  (0,0)   0.003       ; left_force_x
-  (1,1)   0.003       ; left_force_y
+  (0,0)   0.010       ; left_force_x
+  (1,1)   0.010       ; left_force_y
   (2,2)   0.001       ; left_force_z
   (3,3)   0.01       ; left_moment_x
   (4,4)   0.01       ; left_moment_y
   (5,5)   10.0       ; left_moment_z
-  (6,6)   0.003       ; right_force_x
-  (7,7)   0.003       ; right_force_y
+  (6,6)   0.010       ; right_force_x
+  (7,7)   0.010       ; right_force_y
   (8,8)   0.001       ; right_force_z
   (9,9)   0.01       ; right_moment_x
   (10,10) 0.01       ; right_moment_y
@@ -327,13 +327,13 @@ Q_final
   (5,5)  20.0   ; theta_base_x
 
 ;; Joint Positions ;;
-  (6,6)    0.05      ; left_hip_pitch_joint
+  (6,6)    0.5      ; left_hip_pitch_joint
   (7,7)    0.5       ; left_hip_roll_joint
   (8,8)    0.1       ; left_hip_yaw_joint
   (9,9)    0.1       ; left_knee_joint
   (10,10)  0.1      ; left_ankle_pitch_joint
   (11,11)  0.1       ; left_ankle_roll_joint
-  (12,12)  0.05      ; right_hip_pitch_joint
+  (12,12)  0.5      ; right_hip_pitch_joint
   (13,13)  0.5       ; right_hip_roll_joint
   (14,14)  0.1       ; right_hip_yaw_joint
   (15,15)  0.1       ; right_knee_joint
@@ -360,13 +360,13 @@ Q_final
   (34,34) 3.0 ; omega_base_x
 
 ;; Joint Velocities ;;
-  (35,35)  0.001      ; left_hip_pitch_joint
+  (35,35)  0.005      ; left_hip_pitch_joint
   (36,36)  0.005      ; left_hip_roll_joint
   (37,37)  0.001      ; left_hip_yaw_joint
   (38,38)  0.001      ; left_knee_joint
   (39,39)  0.001      ; left_ankle_pitch_joint
   (40,40)  0.001      ; left_ankle_roll_joint
-  (41,41)  0.001      ; right_hip_pitch_joint
+  (41,41)  0.005      ; right_hip_pitch_joint
   (42,42)  0.005      ; right_hip_roll_joint
   (43,43)  0.001      ; right_hip_yaw_joint
   (44,44)  0.001      ; right_knee_joint
@@ -493,7 +493,6 @@ sliding_wheel_contact
   wheel_height_offset       0.0584
   z_gain_scale              1.0
   roll_pitch_gain_scale     1.0
-  planar_stabilizer_weight  0.0
-  yaw_stabilizer_weight     0.0
-  stabilizer_command_disable_threshold 0.02
+  planar_stabilizer_weight  110.0
+  stabilizer_command_disable_threshold 0.1
 }

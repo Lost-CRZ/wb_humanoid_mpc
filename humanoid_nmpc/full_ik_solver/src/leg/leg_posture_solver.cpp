@@ -20,7 +20,7 @@ LegPostureSolver::LegPostureSolver(const FullIkConfig & config)
   // candidate pelvis pose. The published base target remains the single source
   // of truth for pelvis height.
   for (const Side side : allSides()) {
-    branch(side).solver = std::make_unique<PlacoLegIkSolver>(config_.legParams(side));
+    bySide(leg_solvers_, side) = std::make_unique<PlacoLegIkSolver>(config_.legParams(side));
   }
 }
 
@@ -72,9 +72,8 @@ void LegPostureSolver::solve(
   SideArray<LimbIkResult> leg_result;
   SideArray<bool> leg_ok = {false, false};
   for (const Side side : allSides()) {
-    LegBranchSolvers & side_branch = branch(side);
     bySide(leg_result, side) = runLegIk(
-      side_branch.solver,
+      bySide(leg_solvers_, side),
       config_.legParams(side),
       seed.leg(side),
       targets.foot(side),
@@ -131,7 +130,7 @@ void LegPostureSolver::solve(
 }
 
 // ============================================================================
-// Leg Branch IK
+// Leg IK
 // ============================================================================
 
 LegPostureSolver::LimbIkResult LegPostureSolver::runLegIk(
@@ -191,8 +190,7 @@ bool LegPostureSolver::candidateAccepted(
   const humanoid_ik_common::IkCandidateCheckResult check =
     humanoid_ik_common::IkCandidateValidator::validate(config_.leg_candidate_check, input);
   std::ostringstream stream;
-  stream << label << " branch=FootTarget"
-         << " max_delta=" << std::fixed << std::setprecision(4) << check.max_joint_delta
+  stream << label << " max_delta=" << std::fixed << std::setprecision(4) << check.max_joint_delta
          << " limit=" << config_.leg_candidate_check.max_joint_delta;
   if (check.accepted) {
     stream << " accepted";
@@ -244,11 +242,6 @@ void LegPostureSolver::restoreAcceptedLegs(
       selected.leg(side) = accepted_positions.leg(side);
     }
   }
-}
-
-LegPostureSolver::LegBranchSolvers & LegPostureSolver::branch(Side side)
-{
-  return bySide(branches_, side);
 }
 
 }  // namespace full_ik_solver

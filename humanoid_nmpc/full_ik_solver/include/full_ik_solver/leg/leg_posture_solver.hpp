@@ -67,12 +67,6 @@ private:
     bool has_target = true;
   };
 
-  struct LegBranchSolvers
-  {
-    std::unique_ptr<placo_leg_ik::PlacoLegIkSolver> solver;
-  };
-
-  LegBranchSolvers & branch(Side side);
   LimbIkResult runLegIk(
     std::unique_ptr<placo_leg_ik::PlacoLegIkSolver> & solver,
     const placo_leg_ik::PlacoLegIkSolverParams & params,
@@ -94,7 +88,7 @@ private:
 
   const FullIkConfig & config_;
   PostureTargetManager posture_targets_;
-  SideArray<LegBranchSolvers> branches_;
+  SideArray<std::unique_ptr<placo_leg_ik::PlacoLegIkSolver>> leg_solvers_;
   bool accepted_legs_ = false;
   std::string last_posture_event_status_ = "none";
 };

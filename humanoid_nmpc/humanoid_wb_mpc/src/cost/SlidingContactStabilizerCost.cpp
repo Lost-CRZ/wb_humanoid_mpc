@@ -11,22 +11,13 @@
 #include <pinocchio/multibody/model.hpp>
 
 namespace ocs2::humanoid {
-namespace {
-
-template <typename Scalar>
-Scalar yawFromRotationMatrix(const Eigen::Matrix<Scalar, 3, 3>& rotation) {
-  using std::atan2;
-  return atan2(rotation(1, 0), rotation(0, 0));
-}
-
-}  // namespace
 
 // ============================================================================
 // Configuration
 // ============================================================================
 
 void SlidingContactStabilizerCost::Config::validate() const {
-  if (xyWeight < 0.0 || yawWeight < 0.0 || commandDisableThreshold < 0.0) {
+  if (xyWeight < 0.0 || commandDisableThreshold < 0.0) {
     throw std::runtime_error("SlidingContactStabilizerCost weights and command gate must be non-negative");
   }
 }
@@ -53,7 +44,7 @@ SlidingContactStabilizerCost::SlidingContactStabilizerCost(const SwitchedModelRe
       mpcRobotModelPtr_(mpcRobotModel.clone()),
       mpcRobotModelADPtr_(mpcRobotModelAD.clone()) {
   config_.validate();
-  initialize(mpcRobotModel.getStateDim(), mpcRobotModel.getInputDim(), 7, std::move(costName), modelSettings.modelFolderCppAd,
+  initialize(mpcRobotModel.getStateDim(), mpcRobotModel.getInputDim(), 5, std::move(costName), modelSettings.modelFolderCppAd,
              modelSettings.recompileLibrariesCppAd, modelSettings.verboseCppAd);
 }
 
@@ -82,14 +73,13 @@ vector_t SlidingContactStabilizerCost::getParameters(scalar_t time,
   (void)preComputation;
 
   const vector_t targetState = targetTrajectories.getDesiredState(time);
-  const vector3_t referencePose = contactPlanarPose(targetState);
+  const vector2_t referencePosition = contactPlanarPosition(targetState);
 
-  vector_t parameters(7);
-  parameters.head<3>() = referencePose;
+  vector_t parameters(5);
+  parameters.head<2>() = referencePosition;
+  parameters(2) = std::sqrt(config_.xyWeight);
   parameters(3) = std::sqrt(config_.xyWeight);
-  parameters(4) = std::sqrt(config_.xyWeight);
-  parameters(5) = std::sqrt(config_.yawWeight);
-  parameters(6) = commandGate(targetState);
+  parameters(4) = commandGate(targetState);
   return parameters;
 }
 
@@ -107,23 +97,20 @@ ad_vector_t SlidingContactStabilizerCost::costVectorFunction(ad_scalar_t time,
   pinocchio::forwardKinematics(model, data, q);
   const pinocchio::SE3Tpl<ad_scalar_t> frameData = pinocchio::updateFramePlacement(model, data, frameID_);
 
-  const ad_scalar_t yaw = yawFromRotationMatrix(frameData.rotation());
-
-  ad_vector_t errors(3);
+  ad_vector_t errors(2);
   errors(0) = frameData.translation().x() - parameters(0);
   errors(1) = frameData.translation().y() - parameters(1);
-  errors(2) = yaw - parameters(2);
 
-  ad_vector_t sqrtWeights(3);
-  sqrtWeights << parameters(3), parameters(4), parameters(5);
-  return parameters(6) * errors.cwiseProduct(sqrtWeights);
+  ad_vector_t sqrtWeights(2);
+  sqrtWeights << parameters(2), parameters(3);
+  return parameters(4) * errors.cwiseProduct(sqrtWeights);
 }
 
 // ============================================================================
 // Reference Helpers
 // ============================================================================
 
-vector3_t SlidingContactStabilizerCost::contactPlanarPose(const vector_t& state) const {
+vector2_t SlidingContactStabilizerCost::contactPlanarPosition(const vector_t& state) const {
   const pinocchio::Model& model = pinocchioInterface_.getModel();
   pinocchio::Data& data = pinocchioInterface_.getData();
 
@@ -131,11 +118,10 @@ vector3_t SlidingContactStabilizerCost::contactPlanarPose(const vector_t& state)
   pinocchio::forwardKinematics(model, data, q);
   const pinocchio::SE3 frameData = pinocchio::updateFramePlacement(model, data, frameID_);
 
-  vector3_t planarPose = vector3_t::Zero();
-  planarPose(0) = frameData.translation().x();
-  planarPose(1) = frameData.translation().y();
-  planarPose(2) = yawFromRotationMatrix(frameData.rotation());
-  return planarPose;
+  vector2_t planarPosition = vector2_t::Zero();
+  planarPosition(0) = frameData.translation().x();
+  planarPosition(1) = frameData.translation().y();
+  return planarPosition;
 }
 
 scalar_t SlidingContactStabilizerCost::commandGate(const vector_t& targetState) const {

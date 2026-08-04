@@ -207,13 +207,13 @@ Q
   (5,5)  20.0   ; theta_base_x
 
 ;; Joint Positions ;;
-  (6,6)    0.05      ; left_hip_pitch_joint
+  (6,6)    0.5      ; left_hip_pitch_joint
   (7,7)    0.5       ; left_hip_roll_joint
   (8,8)    0.2       ; left_hip_yaw_joint
   (9,9)    0.1       ; left_knee_joint
   (10,10)  0.1      ; left_ankle_pitch_joint
   (11,11)  0.1       ; left_ankle_roll_joint
-  (12,12)  0.05      ; right_hip_pitch_joint
+  (12,12)  0.5      ; right_hip_pitch_joint
   (13,13)  0.5       ; right_hip_roll_joint
   (14,14)  0.2       ; right_hip_yaw_joint
   (15,15)  0.1       ; right_knee_joint
@@ -240,13 +240,13 @@ Q
   (34,34) 3.0 ; omega_base_x
 
 ;; Joint Velocities ;;
-  (35,35)  0.001      ; left_hip_pitch_joint
+  (35,35)  0.005      ; left_hip_pitch_joint
   (36,36)  0.005      ; left_hip_roll_joint
   (37,37)  0.001      ; left_hip_yaw_joint
   (38,38)  0.001      ; left_knee_joint
   (39,39)  0.001      ; left_ankle_pitch_joint
   (40,40)  0.001      ; left_ankle_roll_joint
-  (41,41)  0.001      ; right_hip_pitch_joint
+  (41,41)  0.005      ; right_hip_pitch_joint
   (42,42)  0.005      ; right_hip_roll_joint
   (43,43)  0.001      ; right_hip_yaw_joint
   (44,44)  0.001      ; right_knee_joint
@@ -286,13 +286,13 @@ R
   (11,11) 10.0       ; right_moment_z
 
   ;; Joint Accelerations ;;
-  (12,12) 0.005      ;    left_hip_pitch_joint
+  (12,12) 0.008      ;    left_hip_pitch_joint
   (13,13) 0.008      ;    left_hip_roll_joint
   (14,14) 0.005      ;    left_hip_yaw_joint
   (15,15) 0.005      ;    left_knee_joint
   (16,16) 0.005      ;    left_ankle_pitch_joint
   (17,17) 0.005      ;    left_ankle_roll_joint
-  (18,18) 0.005      ;    right_hip_pitch_joint
+  (18,18) 0.008      ;    right_hip_pitch_joint
   (19,19) 0.008      ;    right_hip_roll_joint
   (20,20) 0.005      ;    right_hip_yaw_joint
   (21,21) 0.005      ;    right_knee_joint
@@ -327,7 +327,7 @@ Q_final
   (5,5)  20.0   ; theta_base_x
 
 ;; Joint Positions ;;
-  (6,6)    0.05      ; left_hip_pitch_joint
+  (6,6)    0.5      ; left_hip_pitch_joint
   (7,7)    0.5       ; left_hip_roll_joint
   (8,8)    0.1       ; left_hip_yaw_joint
   (9,9)    0.1       ; left_knee_joint
@@ -394,18 +394,18 @@ task_space_foot_cost_weights
   orientation_x       10000.0
   orientation_y       10000.0
   orientation_z       0.0
-  lin_velocity_x      100.0
-  lin_velocity_y      200.0
+  lin_velocity_x      400.0
+  lin_velocity_y      400.0
   lin_velocity_z      0.0
-  ang_velocity_x      100.0
-  ang_velocity_y      100.0
-  ang_velocity_z      100.0
-  lin_acceleration_x  20.0
-  lin_acceleration_y  50.0
+  ang_velocity_x      400.0
+  ang_velocity_y      400.0
+  ang_velocity_z      400.0
+  lin_acceleration_x  100.0
+  lin_acceleration_y  100.0
   lin_acceleration_z  0.0
   ang_acceleration_x  2.0
   ang_acceleration_y  2.0
-  ang_acceleration_z  5.0
+  ang_acceleration_z  50.0
 }
 
 contacts
@@ -468,32 +468,3 @@ collision_constraint
     mu                     1500
     delta                  0.04        
   }
-
-ik_reference
-{
-  pico_input_hz              50.0
-  ik_solver_hz              100.0
-  mpc_sample_hz             60.0
-  buffer_duration           2.0
-  stale_timeout             0.25
-  hold_on_stale             true
-  integrate_base_velocity   true
-  print_tracking_metrics    true
-  tracking_print_period     1.0
-  startup_max_base_position_error 0.03
-  startup_max_joint_rmse    0.05
-  zero_command_reference_gate 0.02
-}
-
-sliding_wheel_contact
-{
-  enabled                   true
-  ; V1 uses one virtual wheeled contact per foot at the wheel-pair midpoint.
-  ; wheel_height_offset is the desired world z of that virtual contact frame.
-  wheel_height_offset       0.0584
-  z_gain_scale              1.0
-  roll_pitch_gain_scale     1.0
-  planar_stabilizer_weight  0.0
-  yaw_stabilizer_weight     0.0
-  stabilizer_command_disable_threshold 0.02
-}
