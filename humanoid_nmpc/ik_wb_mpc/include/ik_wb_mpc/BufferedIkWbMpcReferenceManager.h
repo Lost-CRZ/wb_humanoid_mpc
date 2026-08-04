@@ -63,10 +63,14 @@ class BufferedIkWbMpcReferenceManager final : public SwitchedModelReferenceManag
  private:
   struct ReferenceTrackingMetric {
     scalar_t basePositionError = 0.0;
+    scalar_t baseHeightError = 0.0;
+    scalar_t currentBaseHeight = 0.0;
+    scalar_t targetBaseHeight = 0.0;
     scalar_t yawError = 0.0;
     scalar_t jointRmse = 0.0;
     scalar_t velocityCommandNorm = 0.0;
     scalar_t validSampleRatio = 0.0;
+    std::string ikStatus;
     size_t sampleCount = 0;
   };
 

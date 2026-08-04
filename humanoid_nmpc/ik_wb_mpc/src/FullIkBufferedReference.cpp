@@ -200,7 +200,7 @@ void FullIkBufferedReference::buildJointLookup() {
 // ============================================================================
 
 void FullIkBufferedReference::bufferLoop() {
-  const std::chrono::duration<double> period(safeSampleDt(config_.ikSolverHz));
+  const std::chrono::duration<double> period(safeSampleDt(config_.picoInputHz));
 
   while (running_.load()) {
     std::this_thread::sleep_for(period);
@@ -231,7 +231,7 @@ void FullIkBufferedReference::commitLatestOutput(scalar_t sampleTime,
   {
     std::lock_guard<std::mutex> lock(mutex_);
     if (!buffer_.empty() && adjustedSampleTime <= buffer_.back().time) {
-      adjustedSampleTime = buffer_.back().time + safeSampleDt(config_.ikSolverHz);
+      adjustedSampleTime = buffer_.back().time + safeSampleDt(config_.picoInputHz);
     }
   }
 

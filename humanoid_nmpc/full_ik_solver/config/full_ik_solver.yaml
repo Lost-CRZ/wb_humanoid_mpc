@@ -1,4 +1,4 @@
-full_ik_solver:
+/**:
   ros__parameters:
     robot:
       full_urdf_path: ""
@@ -101,19 +101,19 @@ full_ik_solver:
 
     publish_rate_hz: 50.0
     solver_thread_hz: 100.0
-    initial_base_height: 0.72
+    initial_base_height: 0.8554
 
     leg_solver:
       hz: 500.0
       joint_velocity_limit: 3.0
-      enforce_velocity_limits: false
-      steps_per_tick: 250
+      enforce_velocity_limits: true
+      steps_per_tick: 125
       use_knee_targets: false
       weights:
         position: 500.0
         orientation: 0.08
         knee_position: 0.25
-        regularization: 0.00001
+        regularization: 0.001
       deadband:
         position: 0.0002
         orientation: 0.01
@@ -131,7 +131,7 @@ full_ik_solver:
       use_elbow_targets: false
       weights:
         position: 2.0
-        orientation: 0.06
+        orientation: 0.5
         elbow_position: 0.25
         regularization: 0.001
       deadband:
@@ -146,15 +146,15 @@ full_ik_solver:
         max_joint_delta: 0.50
 
     posture_commands:
-      base_height_increment: 0.002
+      base_height_increment: 0.005
       foot_spacing_increment: 0.01
       min_base_height: 0.45
       max_base_height: 0.90
       min_foot_spacing: 0.10
       max_foot_spacing: 0.55
       button_debounce_s: 0.08
-      stance_xy_tolerance: 0.003
-      stance_z_tolerance: 0.002
+      stance_xy_tolerance: 0.1
+      stance_z_tolerance: 0.1
 
     support_polygon:
       foot_x_min: -0.08

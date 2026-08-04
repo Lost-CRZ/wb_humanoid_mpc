@@ -632,8 +632,9 @@ int main(int argc, char** argv) {
   auto qos = rclcpp::QoS(1);
   qos.best_effort();
 
-  RCLCPP_INFO(nodeHandle->get_logger(), "Full IK sliding SQP MPC ready: ik=%.1fHz mpc_sample=%.1fHz horizon=%.3f",
-              bufferedReferenceConfig.ikSolverHz, referenceManagerConfig.mpcSampleHz, interface.mpcSettings().timeHorizon_);
+  RCLCPP_INFO(nodeHandle->get_logger(), "Full IK sliding SQP MPC ready: pico_reset=%.1fHz ik=%.1fHz mpc_sample=%.1fHz horizon=%.3f",
+              bufferedReferenceConfig.picoInputHz, bufferedReferenceConfig.ikSolverHz, referenceManagerConfig.mpcSampleHz,
+              interface.mpcSettings().timeHorizon_);
 
   MPC_ROS_Interface mpcNode(mpc, robotName);
   mpcNode.launchNodes(nodeHandle, qos);

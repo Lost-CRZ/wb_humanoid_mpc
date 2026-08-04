@@ -67,27 +67,15 @@ private:
     bool has_target = true;
   };
 
-  enum class LegBranchMode
-  {
-    // Normal posture spacing mode: base is the solver root, foot is the target.
-    FootTarget,
-
-    // Height mode: stance contact is anchored, pelvis/base frame is the target.
-    UpperTarget,
-  };
-
   struct LegBranchSolvers
   {
-    placo_leg_ik::PlacoLegIkSolverParams upper_params;
-    std::unique_ptr<placo_leg_ik::PlacoLegIkSolver> foot_solver;
-    std::unique_ptr<placo_leg_ik::PlacoLegIkSolver> upper_solver;
+    std::unique_ptr<placo_leg_ik::PlacoLegIkSolver> solver;
   };
 
   LegBranchSolvers & branch(Side side);
   LimbIkResult runLegIk(
     std::unique_ptr<placo_leg_ik::PlacoLegIkSolver> & solver,
     const placo_leg_ik::PlacoLegIkSolverParams & params,
-    LegBranchMode mode,
     const std::vector<double> & seed,
     const Eigen::Affine3d & foot_target_world,
     const Eigen::Affine3d & base_world);
@@ -102,8 +90,7 @@ private:
     SolverMonitor & monitor) const;
   void restoreAcceptedLegs(
     JointState & selected,
-    const JointState & accepted_positions,
-    SolverMonitor & monitor) const;
+    const JointState & accepted_positions) const;
 
   const FullIkConfig & config_;
   PostureTargetManager posture_targets_;

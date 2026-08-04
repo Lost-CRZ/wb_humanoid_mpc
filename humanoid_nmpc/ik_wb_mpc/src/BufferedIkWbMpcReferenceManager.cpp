@@ -1,10 +1,13 @@
 #include "ik_wb_mpc/BufferedIkWbMpcReferenceManager.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <iostream>
+#include <sstream>
 #include <stdexcept>
 #include <utility>
+#include <vector>
 
 #include <boost/property_tree/info_parser.hpp>
 #include <boost/property_tree/ptree.hpp>
@@ -45,6 +48,62 @@ vector_t stateSegmentOrZero(const vector_t& state, Eigen::Index start, Eigen::In
 scalar_t wrappedAngleError(scalar_t lhs, scalar_t rhs) {
   const scalar_t difference = lhs - rhs;
   return std::atan2(std::sin(difference), std::cos(difference));
+}
+
+std::string trim(std::string value) {
+  const auto isNotSpace = [](unsigned char c) { return !std::isspace(c); };
+  value.erase(value.begin(), std::find_if(value.begin(), value.end(), isNotSpace));
+  value.erase(std::find_if(value.rbegin(), value.rend(), isNotSpace).base(), value.end());
+  return value;
+}
+
+std::string lowerCopy(std::string value) {
+  std::transform(value.begin(), value.end(), value.begin(), [](unsigned char c) {
+    return static_cast<char>(std::tolower(c));
+  });
+  return value;
+}
+
+std::vector<std::string> splitStatusLines(const std::string& status) {
+  std::vector<std::string> lines;
+  std::stringstream stream(status);
+  std::string item;
+  while (std::getline(stream, item, ';')) {
+    item = trim(std::move(item));
+    if (!item.empty()) {
+      lines.push_back(std::move(item));
+    }
+  }
+  return lines;
+}
+
+std::string colorStatusLine(const std::string& line) {
+  constexpr const char* kGreen = "\033[32m";
+  constexpr const char* kRed = "\033[31m";
+  constexpr const char* kReset = "\033[0m";
+
+  const std::string lower = lowerCopy(line);
+  if (lower.find("reject") != std::string::npos) {
+    return std::string(kRed) + line + kReset;
+  }
+  if (lower.find("accept") != std::string::npos) {
+    return std::string(kGreen) + line + kReset;
+  }
+  return line;
+}
+
+std::string formatStatusBlock(const std::string& status) {
+  const std::vector<std::string> lines = splitStatusLines(status);
+  if (lines.empty()) {
+    return "  status: none";
+  }
+
+  std::ostringstream stream;
+  stream << "  status:";
+  for (const std::string& line : lines) {
+    stream << "\n    - " << colorStatusLine(line);
+  }
+  return stream.str();
 }
 
 }  // namespace
@@ -231,7 +290,11 @@ BufferedIkWbMpcReferenceManager::ReferenceTrackingMetric BufferedIkWbMpcReferenc
   const vector6_t targetBasePose = stateSegmentOrZero(targetState, 0, 6);
 
   metric.basePositionError = (targetBasePose.head<3>() - initialBasePose.head<3>()).norm();
+  metric.baseHeightError = targetBasePose(2) - initialBasePose(2);
+  metric.currentBaseHeight = initialBasePose(2);
+  metric.targetBaseHeight = targetBasePose(2);
   metric.yawError = std::abs(wrappedAngleError(targetBasePose(3), initialBasePose(3)));
+  metric.ikStatus = ikTrajectory.status;
 
   const vector_t initialQ = stateSegmentOrZero(initState, 6, jointDim);
   const vector_t targetQ = stateSegmentOrZero(targetState, 6, jointDim);
@@ -266,10 +329,14 @@ void BufferedIkWbMpcReferenceManager::printTrackingMetric(scalar_t initTime, con
   }
 
   lastTrackingPrintTime_ = initTime;
+  const std::string statusBlock = formatStatusBlock(metric.ikStatus);
   RCLCPP_INFO(rclcpp::get_logger("buffered_ik_wb_mpc_reference_manager"),
-              "mpc reference tracking: base_pos_err=%.4f yaw_err=%.4f joint_rmse=%.4f cmd_norm=%.4f ik_valid=%.0f%% samples=%zu",
-              metric.basePositionError, metric.yawError, metric.jointRmse, metric.velocityCommandNorm, 100.0 * metric.validSampleRatio,
-              metric.sampleCount);
+              "mpc reference tracking:\n"
+              "  base_pos_err=%.4f base_z=%.4f->%.4f dz=%.4f yaw_err=%.4f\n"
+              "  joint_rmse=%.4f cmd_norm=%.4f ik_valid=%.0f%% samples=%zu\n"
+              "%s",
+              metric.basePositionError, metric.currentBaseHeight, metric.targetBaseHeight, metric.baseHeightError, metric.yawError,
+              metric.jointRmse, metric.velocityCommandNorm, 100.0 * metric.validSampleRatio, metric.sampleCount, statusBlock.c_str());
 }
 
 vector6_t BufferedIkWbMpcReferenceManager::integrateBasePose(const vector6_t& initialPose,
