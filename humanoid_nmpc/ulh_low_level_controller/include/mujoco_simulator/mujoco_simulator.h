@@ -65,8 +65,8 @@ private:
     JointCmd & command,
     JointStates & joint_states,
     BaseState & base_state,
-    bool update_control_torque);
-  void updateControlTorque(JointCmd & command);
+    bool update_command);
+  void updateControlTorque(const JointCmd & command);
   void fillJointStates(JointStates & joint_states) const;
   void fillBaseState(BaseState & base_state) const;
 
@@ -88,7 +88,7 @@ private:
   double physics_rate_hz_{0.0};
   double pd_control_rate_hz_{0.0};
   double runtime_rate_scale_{1.0};
-  double pd_control_period_s_{0.0};
+  double command_update_period_s_{0.0};
   std::chrono::nanoseconds physics_period_{};
 
   std::atomic<bool> stop_requested_{false};

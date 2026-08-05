@@ -128,7 +128,10 @@ endef
 ############################################################
 .PHONY: build-all build-debug build-release build-relwithdebinfo build \
         test-all test \
-        launch-wb-g1-full-ik-sliding-ulh-mujoco monitor-wb-g1-torque-margin \
+        launch-wb-g1-full-ik-sliding-ulh-mujoco \
+        launch-wb-g1-full-ik-sliding-ulh-mujoco-pd-only \
+        launch-wb-g1-full-ik-sliding-ulh-mujoco-mpc-pd \
+        monitor-wb-g1-torque-margin \
         $(addprefix build-,$(PACKAGES)) $(addprefix test-,$(PACKAGES))
 
 build-all:
@@ -233,6 +236,20 @@ launch-wb-g1-full-ik-sliding-ulh-mujoco:
 	source ${ros_source_file} && \
 	source install/local_setup.bash && \
 	ros2 launch g1_wb_mpc full_ik_sliding_sqp.launch.py ulh_mujoco:=true use_sim_time:=true $(ARGS)
+
+launch-wb-g1-full-ik-sliding-ulh-mujoco-pd-only:
+	cd ${build_dir} && \
+	source ${ros_source_file} && \
+	source install/local_setup.bash && \
+	ros2 launch g1_wb_mpc full_ik_sliding_sqp.launch.py ulh_mujoco:=true use_sim_time:=true \
+		ulh_mujoco_enable_mpc_command:=false ulh_mujoco_enable_feedforward:=false $(ARGS)
+
+launch-wb-g1-full-ik-sliding-ulh-mujoco-mpc-pd:
+	cd ${build_dir} && \
+	source ${ros_source_file} && \
+	source install/local_setup.bash && \
+	ros2 launch g1_wb_mpc full_ik_sliding_sqp.launch.py ulh_mujoco:=true use_sim_time:=true \
+		ulh_mujoco_enable_mpc_command:=true ulh_mujoco_enable_feedforward:=false $(ARGS)
 
 monitor-wb-g1-pico-cmd:
 	cd ${build_dir} && \

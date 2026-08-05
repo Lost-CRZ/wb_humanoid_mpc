@@ -69,7 +69,7 @@ MujocoSimulatorThread::MujocoSimulatorThread(
   if (physics_period_.count() <= 0) {
     throw std::invalid_argument("MuJoCo simulation period is below clock resolution");
   }
-  pd_control_period_s_ = 1.0 / pd_control_rate_hz_;
+  command_update_period_s_ = 1.0 / pd_control_rate_hz_;
 
   try {
     loadModel(model_config_path);
@@ -320,19 +320,19 @@ void MujocoSimulatorThread::simulationLoop()
   JointStates joint_states = getJointStates();
   BaseState base_state = getBaseState();
   auto next_wakeup = std::chrono::steady_clock::now();
-  double next_pd_update_time = data_->time;
+  double next_command_update_time = data_->time;
 
   try {
     while (!stop_requested_.load()) {
       constexpr double kScheduleTolerance = 1.0e-12;
-      const bool update_control_torque =
-        data_->time + kScheduleTolerance >= next_pd_update_time;
-      if (update_control_torque) {
+      const bool update_command =
+        data_->time + kScheduleTolerance >= next_command_update_time;
+      if (update_command) {
         do {
-          next_pd_update_time += pd_control_period_s_;
-        } while (next_pd_update_time <= data_->time + kScheduleTolerance);
+          next_command_update_time += command_update_period_s_;
+        } while (next_command_update_time <= data_->time + kScheduleTolerance);
       }
-      simulationStep(command, joint_states, base_state, update_control_torque);
+      simulationStep(command, joint_states, base_state, update_command);
 
       next_wakeup += physics_period_;
       const auto now = std::chrono::steady_clock::now();
@@ -355,11 +355,12 @@ void MujocoSimulatorThread::simulationStep(
   JointCmd & command,
   JointStates & joint_states,
   BaseState & base_state,
-  const bool update_control_torque)
+  const bool update_command)
 {
-  if (update_control_torque) {
-    updateControlTorque(command);
+  if (update_command) {
+    copyJointCmd(command);
   }
+  updateControlTorque(command);
 
   std::fill(data_->qfrc_applied, data_->qfrc_applied + model_->nv, 0.0);
   for (std::size_t index = 0; index < joints_.size(); ++index) {
@@ -372,9 +373,8 @@ void MujocoSimulatorThread::simulationStep(
   publishRobotStates(joint_states, base_state);
 }
 
-void MujocoSimulatorThread::updateControlTorque(JointCmd & command)
+void MujocoSimulatorThread::updateControlTorque(const JointCmd & command)
 {
-  copyJointCmd(command);
   for (std::size_t index = 0; index < joints_.size(); ++index) {
     const auto & joint = joints_[index];
     const auto & pd = pd_params_[index];

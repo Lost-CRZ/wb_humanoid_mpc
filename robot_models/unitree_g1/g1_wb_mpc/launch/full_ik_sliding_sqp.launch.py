@@ -176,6 +176,20 @@ def generate_launch_description():
     ld.add_action(DeclareLaunchArgument("ulh_mujoco_visualizer_rate_hz", default_value="150.0"))
     ld.add_action(DeclareLaunchArgument("ulh_mujoco_runtime_rate_scale", default_value="1.0"))
     ld.add_action(DeclareLaunchArgument("ulh_mujoco_policy_lookahead_s", default_value="0.005"))
+    ld.add_action(
+        DeclareLaunchArgument(
+            "ulh_mujoco_enable_mpc_command",
+            default_value="true",
+            description="When false, keep the MuJoCo backend default desired q/dq instead of writing MPC policy q/dq.",
+        )
+    )
+    ld.add_action(
+        DeclareLaunchArgument(
+            "ulh_mujoco_enable_feedforward",
+            default_value="true",
+            description="When false, write zero feedforward torque so MuJoCo applies PD only.",
+        )
+    )
     ld.add_action(DeclareLaunchArgument("ulh_mujoco_joint_states_topic", default_value="joint_states"))
     ld.add_action(DeclareLaunchArgument("ulh_mujoco_world_frame", default_value="world"))
     ld.add_action(DeclareLaunchArgument("ulh_mujoco_base_frame", default_value="pelvis"))
@@ -331,6 +345,8 @@ def generate_launch_description():
                     "ulh_mujoco.visualizer_rate_hz": ParameterValue(LaunchConfiguration("ulh_mujoco_visualizer_rate_hz"), value_type=float),
                     "ulh_mujoco.runtime_rate_scale": ParameterValue(LaunchConfiguration("ulh_mujoco_runtime_rate_scale"), value_type=float),
                     "ulh_mujoco.policy_lookahead_s": ParameterValue(LaunchConfiguration("ulh_mujoco_policy_lookahead_s"), value_type=float),
+                    "ulh_mujoco.enable_mpc_command": ParameterValue(LaunchConfiguration("ulh_mujoco_enable_mpc_command"), value_type=bool),
+                    "ulh_mujoco.enable_feedforward": ParameterValue(LaunchConfiguration("ulh_mujoco_enable_feedforward"), value_type=bool),
                     "ulh_mujoco.joint_states_topic": LaunchConfiguration("ulh_mujoco_joint_states_topic"),
                     "ulh_mujoco.world_frame": LaunchConfiguration("ulh_mujoco_world_frame"),
                     "ulh_mujoco.base_frame": LaunchConfiguration("ulh_mujoco_base_frame"),
