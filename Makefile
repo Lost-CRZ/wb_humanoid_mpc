@@ -128,10 +128,16 @@ endef
 ############################################################
 .PHONY: build-all build-debug build-release build-relwithdebinfo build \
         test-all test \
+        launch launch-ulh-mujoco launch-ulh-mujoco-pd-only launch-ulh-mujoco-mpc-pd \
+        launch-g1-dummy-sim launch-g1-sim launch-wb-g1-dummy-sim \
+        launch-g1-leg-ik launch-g1-lower-posture launch-g1-full-ik \
+        launch-wb-g1-ik-sqp launch-wb-g1-full-ik-sliding-sqp \
         launch-wb-g1-full-ik-sliding-ulh-mujoco \
         launch-wb-g1-full-ik-sliding-ulh-mujoco-pd-only \
         launch-wb-g1-full-ik-sliding-ulh-mujoco-mpc-pd \
-        monitor-wb-g1-torque-margin \
+        launch-wb-g1-ik-sim launch-wb-g1-sim \
+        monitor-wb-g1-pico-cmd monitor-wb-g1-torque-margin \
+        run-ocs2-tests run-mpc-tests echo-packages update-submodules git-lfs clean-ws clean-cppad format \
         $(addprefix build-,$(PACKAGES)) $(addprefix test-,$(PACKAGES))
 
 build-all:
@@ -230,6 +236,14 @@ launch-wb-g1-full-ik-sliding-sqp:
 	source ${ros_source_file} && \
 	source install/local_setup.bash && \
 	ros2 launch g1_wb_mpc full_ik_sliding_sqp.launch.py $(ARGS)
+
+launch: launch-ulh-mujoco
+
+launch-ulh-mujoco: launch-wb-g1-full-ik-sliding-ulh-mujoco
+
+launch-ulh-mujoco-pd-only: launch-wb-g1-full-ik-sliding-ulh-mujoco-pd-only
+
+launch-ulh-mujoco-mpc-pd: launch-wb-g1-full-ik-sliding-ulh-mujoco-mpc-pd
 
 launch-wb-g1-full-ik-sliding-ulh-mujoco:
 	cd ${build_dir} && \

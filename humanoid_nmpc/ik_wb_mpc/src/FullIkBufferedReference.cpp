@@ -150,6 +150,14 @@ std::optional<FullIkReferenceSample> FullIkBufferedReference::latestSample() con
   return buffer_.back();
 }
 
+vector4_t FullIkBufferedReference::latestBaseVelocityCommand() const {
+  std::lock_guard<std::mutex> lock(mutex_);
+  if (!latestCommand_.valid) {
+    return vector4_t::Zero();
+  }
+  return latestCommand_.baseVelocityCommand;
+}
+
 std::string FullIkBufferedReference::latestStatus() const {
   std::lock_guard<std::mutex> lock(mutex_);
   return latestStatus_;

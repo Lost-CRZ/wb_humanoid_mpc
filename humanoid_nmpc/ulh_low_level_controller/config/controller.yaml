@@ -1,13 +1,22 @@
-# Wall-time pacing only. The MuJoCo timestep and controller simulated-time dt
-# remain 1/2000 s and 1/500 s. For example, 0.2 runs the closed loop 5x slower.
-runtime_rate_scale: 1.0
-
 2WD2WSQPController:
-    # Starts both the left and right lower-level controller threads.
+    # Active source for the integrated IK + MPC + MuJoCo 2WD2WS QP bridge.
     enabled: true
     control_rate: 500.0
     minimum_steering_speed: 0.001
     max_drive_acceleration: 30.0
+    wheel_cmd_filter:
+        # First-order low-pass cutoff for MPC contact-frame vx/vy/yaw_rate before
+        # the 2WD2WS QP. Lower cutoff_hz if the MPC velocity command shakes.
+        enabled: true
+        cutoff_hz: 2.0
+        # Slew limits after the low-pass; keep finite to prevent sharp QP torque jumps.
+        max_linear_accel: 1.5
+        max_yaw_accel: 2.5
+    wheel_cmd_zero_gate:
+        # When operator base command is nearly zero, hold the 2WD2WS desired
+        # local velocity at zero instead of chasing MPC contact velocity drift.
+        enabled: true
+        command_norm_threshold: 0.02
 
     # Per-module state x=[theta_s, omega_s, omega_D], input u=[tau_s, tau_D].
     # Nominal first-cycle dt; threaded runtime uses consecutive simulator timestamps.
@@ -23,41 +32,43 @@ runtime_rate_scale: 1.0
     steering_feedback_kd: 0.01
     drive_feedback_kp: 0.1
 
-ankle_dynamics_qp:
-    # Disabled by default while the Phase 3 wrench/torque convention is validated.
-    enabled: true
-    control_rate: 500.0
-    qp_dt: 0.002
-
-    # Lower-module roll target is always angle=0, rate=0.
-    module_roll_kp: 120.0
-    module_roll_kd: 12.0
-    module_roll_weight: 100.0
-
-    # G1 desired linear acceleration and roll momentum rate are always zero.
-    g1_lateral_weight: 100.0
-    g1_vertical_weight: 100.0
-    g1_roll_weight: 100.0
-    symmetric_load_weight: 1.0
-
-    force_regularization_weight: 1.0e-6
-    moment_regularization_weight: 1.0e-6
-    wrench_rate_weight: 1.0e-3
-
-    friction_mu: 1.2
-    min_normal_force: 0.0
-    max_normal_force: 1000.0
-    max_roll_moment: 35.0
-
-    # Mx is the moment applied by the lower module onto G1. The ankle actuator
-    # applies the equal-and-opposite moment to the lower module:
-    # tau_ankle_ff = -coefficient * sign * Mx.
-    left_ankle_moment_sign: 1.0
-    right_ankle_moment_sign: 1.0
-    # 1.0: full Pinocchio h-J^T*W hip feed-forward; 0.0: hip PD feedback only.
-    hip_feedforward_coefficient: 0.01
-    # 1.0: full QP feed-forward; 0.0: ankle PD feedback only.
-    ankle_feedforward_coefficient: 1.0
-
-    failure_ramp_rate: 200.0
-    failure_timeout: 0.1
+# Future balance-QP staging only. This section is intentionally inactive for the
+# current IK + MPC + MuJoCo launch. Uncomment and validate it when the low-level
+# balance QP is added back into the runtime.
+# ankle_dynamics_qp:
+#     enabled: false
+#     control_rate: 500.0
+#     qp_dt: 0.002
+#
+#     # Lower-module roll target is always angle=0, rate=0.
+#     module_roll_kp: 120.0
+#     module_roll_kd: 12.0
+#     module_roll_weight: 100.0
+#
+#     # G1 desired linear acceleration and roll momentum rate are always zero.
+#     g1_lateral_weight: 100.0
+#     g1_vertical_weight: 100.0
+#     g1_roll_weight: 100.0
+#     symmetric_load_weight: 1.0
+#
+#     force_regularization_weight: 1.0e-6
+#     moment_regularization_weight: 1.0e-6
+#     wrench_rate_weight: 1.0e-3
+#
+#     friction_mu: 1.2
+#     min_normal_force: 0.0
+#     max_normal_force: 1000.0
+#     max_roll_moment: 35.0
+#
+#     # Mx is the moment applied by the lower module onto G1. The ankle actuator
+#     # applies the equal-and-opposite moment to the lower module:
+#     # tau_ankle_ff = -coefficient * sign * Mx.
+#     left_ankle_moment_sign: 1.0
+#     right_ankle_moment_sign: 1.0
+#     # 1.0: full Pinocchio h-J^T*W hip feed-forward; 0.0: hip PD feedback only.
+#     hip_feedforward_coefficient: 0.01
+#     # 1.0: full QP feed-forward; 0.0: ankle PD feedback only.
+#     ankle_feedforward_coefficient: 1.0
+#
+#     failure_ramp_rate: 200.0
+#     failure_timeout: 0.1

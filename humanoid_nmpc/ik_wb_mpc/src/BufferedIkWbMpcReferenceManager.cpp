@@ -288,12 +288,16 @@ BufferedIkWbMpcReferenceManager::ReferenceTrackingMetric BufferedIkWbMpcReferenc
   const vector_t& targetState = targetTrajectories.stateTrajectory.front();
   const vector6_t initialBasePose = mpcRobotModelPtr_->getBasePose(initState);
   const vector6_t targetBasePose = stateSegmentOrZero(targetState, 0, 6);
+  const vector6_t targetBaseVelocity = stateSegmentOrZero(targetState, 6 + jointDim, 6);
 
   metric.basePositionError = (targetBasePose.head<3>() - initialBasePose.head<3>()).norm();
   metric.baseHeightError = targetBasePose(2) - initialBasePose(2);
   metric.currentBaseHeight = initialBasePose(2);
   metric.targetBaseHeight = targetBasePose(2);
   metric.yawError = std::abs(wrappedAngleError(targetBasePose(3), initialBasePose(3)));
+  metric.targetVelocityX = targetBaseVelocity(0);
+  metric.targetVelocityY = targetBaseVelocity(1);
+  metric.targetYawRate = targetBaseVelocity(3);
   metric.ikStatus = ikTrajectory.status;
 
   const vector_t initialQ = stateSegmentOrZero(initState, 6, jointDim);
@@ -333,10 +337,11 @@ void BufferedIkWbMpcReferenceManager::printTrackingMetric(scalar_t initTime, con
   RCLCPP_INFO(rclcpp::get_logger("buffered_ik_wb_mpc_reference_manager"),
               "mpc reference tracking:\n"
               "  base_pos_err=%.4f base_z=%.4f->%.4f dz=%.4f yaw_err=%.4f\n"
-              "  joint_rmse=%.4f cmd_norm=%.4f ik_valid=%.0f%% samples=%zu\n"
+              "  target_base_vel=(%.4f %.4f %.4f) joint_rmse=%.4f cmd_norm=%.4f ik_valid=%.0f%% samples=%zu\n"
               "%s",
               metric.basePositionError, metric.currentBaseHeight, metric.targetBaseHeight, metric.baseHeightError, metric.yawError,
-              metric.jointRmse, metric.velocityCommandNorm, 100.0 * metric.validSampleRatio, metric.sampleCount, statusBlock.c_str());
+              metric.targetVelocityX, metric.targetVelocityY, metric.targetYawRate, metric.jointRmse, metric.velocityCommandNorm,
+              100.0 * metric.validSampleRatio, metric.sampleCount, statusBlock.c_str());
 }
 
 vector6_t BufferedIkWbMpcReferenceManager::integrateBasePose(const vector6_t& initialPose,

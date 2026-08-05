@@ -103,6 +103,14 @@ def generate_launch_description():
     ld.add_action(DeclareLaunchArgument("pico_height_scale", default_value="0.0"))
     ld.add_action(DeclareLaunchArgument("pico_yaw_scale", default_value="0.8"))
     ld.add_action(DeclareLaunchArgument("pico_velocity_deadband", default_value="0.08"))
+    ld.add_action(DeclareLaunchArgument("pico_velocity_stale_timeout_s", default_value="0.4"))
+    ld.add_action(
+        DeclareLaunchArgument(
+            "ik_reference_time_source",
+            default_value="auto",
+            description="Reference buffer time source: auto, ros_clock, or mujoco_observation.",
+        )
+    )
     ld.add_action(
         DeclareLaunchArgument(
             "print_pico_in_mpc_terminal",
@@ -174,8 +182,23 @@ def generate_launch_description():
     ld.add_action(DeclareLaunchArgument("ulh_mujoco_control_rate_hz", default_value="500.0"))
     ld.add_action(DeclareLaunchArgument("ulh_mujoco_mpc_rate_hz", default_value="50.0"))
     ld.add_action(DeclareLaunchArgument("ulh_mujoco_visualizer_rate_hz", default_value="150.0"))
+    ld.add_action(
+        DeclareLaunchArgument(
+            "ulh_mujoco_mpc_trajectory_visualization",
+            default_value="true",
+            description="Publish MPC planned trajectory markers and terminal-state TFs from the integrated MuJoCo node.",
+        )
+    )
+    ld.add_action(DeclareLaunchArgument("ulh_mujoco_mpc_trajectory_visualization_rate_hz", default_value="20.0"))
     ld.add_action(DeclareLaunchArgument("ulh_mujoco_runtime_rate_scale", default_value="1.0"))
     ld.add_action(DeclareLaunchArgument("ulh_mujoco_policy_lookahead_s", default_value="0.005"))
+    ld.add_action(
+        DeclareLaunchArgument(
+            "ulh_mujoco_initialize_qpos_from_pd_defaults",
+            default_value="true",
+            description="Initialize MuJoCo hinge qpos from the PD default posture before publishing the first observation.",
+        )
+    )
     ld.add_action(
         DeclareLaunchArgument(
             "ulh_mujoco_enable_mpc_command",
@@ -195,6 +218,10 @@ def generate_launch_description():
     ld.add_action(DeclareLaunchArgument("ulh_mujoco_base_frame", default_value="pelvis"))
     ld.add_action(DeclareLaunchArgument("ulh_mujoco_left_contact_frame", default_value="foot_l_contact"))
     ld.add_action(DeclareLaunchArgument("ulh_mujoco_right_contact_frame", default_value="foot_r_contact"))
+    ld.add_action(DeclareLaunchArgument("ulh_mujoco_left_wheel_local_frame", default_value="left_ulh_attach_link"))
+    ld.add_action(DeclareLaunchArgument("ulh_mujoco_right_wheel_local_frame", default_value="right_ulh_attach_link"))
+    ld.add_action(DeclareLaunchArgument("ulh_mujoco_wheel_cmd_zero_gate", default_value="true"))
+    ld.add_action(DeclareLaunchArgument("ulh_mujoco_wheel_cmd_zero_gate_threshold", default_value="0.02"))
     ld.add_action(DeclareLaunchArgument("launch_torque_margin_monitor", default_value="true"))
     ld.add_action(DeclareLaunchArgument("launch_torque_margin_monitor_terminal", default_value="true"))
     ld.add_action(DeclareLaunchArgument("torque_margin_monitor_terminal_title", default_value="Torque Margin Monitor"))
@@ -331,6 +358,9 @@ def generate_launch_description():
                     "pico_velocity.scale.height": ParameterValue(LaunchConfiguration("pico_height_scale"), value_type=float),
                     "pico_velocity.scale.yaw": ParameterValue(LaunchConfiguration("pico_yaw_scale"), value_type=float),
                     "pico_velocity.deadband": ParameterValue(LaunchConfiguration("pico_velocity_deadband"), value_type=float),
+                    "pico_velocity.stale_timeout_s": ParameterValue(LaunchConfiguration("pico_velocity_stale_timeout_s"), value_type=float),
+                    "ik_reference.time_source": LaunchConfiguration("ik_reference_time_source"),
+                    "use_sim_time": ParameterValue(LaunchConfiguration("use_sim_time"), value_type=bool),
                     "pico_monitor.enabled": ParameterValue(LaunchConfiguration("print_pico_in_mpc_terminal"), value_type=bool),
                     "robot.full_urdf_path": LaunchConfiguration("description_name"),
                     "ulh_mujoco.enabled": ParameterValue(LaunchConfiguration("ulh_mujoco"), value_type=bool),
@@ -343,8 +373,17 @@ def generate_launch_description():
                     "ulh_mujoco.control_rate_hz": ParameterValue(LaunchConfiguration("ulh_mujoco_control_rate_hz"), value_type=float),
                     "ulh_mujoco.mpc_rate_hz": ParameterValue(LaunchConfiguration("ulh_mujoco_mpc_rate_hz"), value_type=float),
                     "ulh_mujoco.visualizer_rate_hz": ParameterValue(LaunchConfiguration("ulh_mujoco_visualizer_rate_hz"), value_type=float),
+                    "ulh_mujoco.mpc_trajectory_visualization.enabled": ParameterValue(
+                        LaunchConfiguration("ulh_mujoco_mpc_trajectory_visualization"), value_type=bool
+                    ),
+                    "ulh_mujoco.mpc_trajectory_visualization.rate_hz": ParameterValue(
+                        LaunchConfiguration("ulh_mujoco_mpc_trajectory_visualization_rate_hz"), value_type=float
+                    ),
                     "ulh_mujoco.runtime_rate_scale": ParameterValue(LaunchConfiguration("ulh_mujoco_runtime_rate_scale"), value_type=float),
                     "ulh_mujoco.policy_lookahead_s": ParameterValue(LaunchConfiguration("ulh_mujoco_policy_lookahead_s"), value_type=float),
+                    "ulh_mujoco.initialize_qpos_from_pd_defaults": ParameterValue(
+                        LaunchConfiguration("ulh_mujoco_initialize_qpos_from_pd_defaults"), value_type=bool
+                    ),
                     "ulh_mujoco.enable_mpc_command": ParameterValue(LaunchConfiguration("ulh_mujoco_enable_mpc_command"), value_type=bool),
                     "ulh_mujoco.enable_feedforward": ParameterValue(LaunchConfiguration("ulh_mujoco_enable_feedforward"), value_type=bool),
                     "ulh_mujoco.joint_states_topic": LaunchConfiguration("ulh_mujoco_joint_states_topic"),
@@ -352,6 +391,14 @@ def generate_launch_description():
                     "ulh_mujoco.base_frame": LaunchConfiguration("ulh_mujoco_base_frame"),
                     "ulh_mujoco.left_contact_frame": LaunchConfiguration("ulh_mujoco_left_contact_frame"),
                     "ulh_mujoco.right_contact_frame": LaunchConfiguration("ulh_mujoco_right_contact_frame"),
+                    "ulh_mujoco.left_wheel_local_frame": LaunchConfiguration("ulh_mujoco_left_wheel_local_frame"),
+                    "ulh_mujoco.right_wheel_local_frame": LaunchConfiguration("ulh_mujoco_right_wheel_local_frame"),
+                    "ulh_mujoco.wheel_cmd_zero_gate.enabled": ParameterValue(
+                        LaunchConfiguration("ulh_mujoco_wheel_cmd_zero_gate"), value_type=bool
+                    ),
+                    "ulh_mujoco.wheel_cmd_zero_gate.command_norm_threshold": ParameterValue(
+                        LaunchConfiguration("ulh_mujoco_wheel_cmd_zero_gate_threshold"), value_type=float
+                    ),
                 },
             ],
             arguments=[

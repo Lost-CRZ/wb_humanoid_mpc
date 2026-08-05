@@ -64,6 +64,13 @@ SideArray<std::string> ArmIkGroup::updateTargetsAndSample(
         (world_torso * anchor_world.value_or(Eigen::Affine3d::Identity()) * input.elbowTarget(side).value()).translation()) :
       std::nullopt;
 
+    if (!hand_target.has_value()) {
+      selected.arm(side) = seed.arm(side);
+      side_worker.setTarget(std::nullopt, std::nullopt);
+      bySide(status, side) = "default: current seed, no target";
+      continue;
+    }
+
     side_worker.setTarget(hand_target, elbow_target);
     selected.arm(side) = side_worker.latestPositions();
     bySide(status, side) = side_worker.latestStatus();

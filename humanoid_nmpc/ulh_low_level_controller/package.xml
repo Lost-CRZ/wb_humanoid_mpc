@@ -9,29 +9,16 @@
 
   <buildtool_depend>ament_cmake</buildtool_depend>
 
-  <depend>ament_index_cpp</depend>
   <depend>diagnostic_msgs</depend>
   <depend>geometry_msgs</depend>
-  <depend>g1_description</depend>
   <depend>mujoco_vendor</depend>
-  <depend>nav_msgs</depend>
   <depend>pinocchio</depend>
   <depend>proxsuite</depend>
   <depend>rclcpp</depend>
   <depend>rosgraph_msgs</depend>
   <depend>sensor_msgs</depend>
-  <depend>std_msgs</depend>
   <depend>tf2_ros</depend>
-  <depend>ulh01</depend>
-  <depend>visualization_msgs</depend>
-  <depend>wheel_g1_description</depend>
   <depend>yaml-cpp</depend>
-
-  <exec_depend>launch</exec_depend>
-  <exec_depend>launch_ros</exec_depend>
-  <exec_depend>robot_state_publisher</exec_depend>
-  <exec_depend>rviz2</exec_depend>
-  <exec_depend>xacro</exec_depend>
 
   <test_depend>ament_lint_auto</test_depend>
   <test_depend>ament_lint_common</test_depend>

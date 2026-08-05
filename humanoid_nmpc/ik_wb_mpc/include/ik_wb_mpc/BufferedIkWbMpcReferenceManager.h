@@ -67,6 +67,9 @@ class BufferedIkWbMpcReferenceManager final : public SwitchedModelReferenceManag
     scalar_t currentBaseHeight = 0.0;
     scalar_t targetBaseHeight = 0.0;
     scalar_t yawError = 0.0;
+    scalar_t targetVelocityX = 0.0;
+    scalar_t targetVelocityY = 0.0;
+    scalar_t targetYawRate = 0.0;
     scalar_t jointRmse = 0.0;
     scalar_t velocityCommandNorm = 0.0;
     scalar_t validSampleRatio = 0.0;

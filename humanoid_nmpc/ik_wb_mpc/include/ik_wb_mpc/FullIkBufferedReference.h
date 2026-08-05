@@ -123,6 +123,7 @@ class FullIkBufferedReference {
   void pushPicoCommand(const FullIkPicoCommand& command);
   FullIkReferenceTrajectory sampleTrajectory(scalar_t initTime, scalar_t horizon, scalar_t sampleDt) const;
   std::optional<FullIkReferenceSample> latestSample() const;
+  vector4_t latestBaseVelocityCommand() const;
   std::string latestStatus() const;
 
  private:

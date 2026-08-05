@@ -42,11 +42,13 @@ MujocoSimulatorThread::MujocoSimulatorThread(
   rclcpp::Node::SharedPtr monitor_node,
   const double physics_rate_hz,
   const double pd_control_rate_hz,
-  const double runtime_rate_scale)
+  const double runtime_rate_scale,
+  const bool initialize_qpos_from_pd_defaults)
 : RobotBackEndInterface(monitor_config_path, std::move(monitor_node)),
   physics_rate_hz_(physics_rate_hz),
   pd_control_rate_hz_(pd_control_rate_hz),
-  runtime_rate_scale_(runtime_rate_scale)
+  runtime_rate_scale_(runtime_rate_scale),
+  initialize_qpos_from_pd_defaults_(initialize_qpos_from_pd_defaults)
 {
   if (!std::isfinite(physics_rate_hz_) || physics_rate_hz_ <= 0.0) {
     throw std::invalid_argument("MuJoCo simulation rate must be positive and finite");
@@ -78,6 +80,9 @@ MujocoSimulatorThread::MujocoSimulatorThread(
     discoverFloatingBase();
     loadPdConfig(pd_config_path);
     mj_resetData(model_, data_);
+    if (initialize_qpos_from_pd_defaults_) {
+      initializeQposFromPdDefaults();
+    }
     mj_forward(model_, data_);
     initializeBuffers();
   } catch (...) {
@@ -282,6 +287,34 @@ void MujocoSimulatorThread::loadPdConfig(const std::string & pd_config_path)
       }
     }
   }
+}
+
+void MujocoSimulatorThread::initializeQposFromPdDefaults()
+{
+  double max_abs_delta = 0.0;
+  std::string worst_joint;
+  for (std::size_t index = 0; index < joints_.size(); ++index) {
+    const JointHandle & joint = joints_[index];
+    if (joint.qpos_address < 0 || joint.qpos_address >= model_->nq) {
+      continue;
+    }
+    const double current_position = data_->qpos[joint.qpos_address];
+    const double default_position = pd_params_[index].default_position;
+    const double abs_delta = std::abs(default_position - current_position);
+    if (abs_delta > max_abs_delta) {
+      max_abs_delta = abs_delta;
+      worst_joint = joint.name;
+    }
+    data_->qpos[joint.qpos_address] = default_position;
+  }
+  std::fill(data_->qvel, data_->qvel + model_->nv, 0.0);
+
+  std::cerr << "[MujocoSimulatorThread] initialized qpos from PD defaults: joints="
+            << joints_.size() << " max_abs_delta=" << max_abs_delta;
+  if (!worst_joint.empty()) {
+    std::cerr << " worst_joint=" << worst_joint;
+  }
+  std::cerr << std::endl;
 }
 
 void MujocoSimulatorThread::initializeBuffers()

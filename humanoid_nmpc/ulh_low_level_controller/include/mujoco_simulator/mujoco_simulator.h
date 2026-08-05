@@ -28,7 +28,8 @@ public:
     rclcpp::Node::SharedPtr monitor_node,
     double physics_rate_hz,
     double pd_control_rate_hz = 500.0,
-    double runtime_rate_scale = 1.0);
+    double runtime_rate_scale = 1.0,
+    bool initialize_qpos_from_pd_defaults = true);
   ~MujocoSimulatorThread() override;
 
   void start() override;
@@ -58,6 +59,7 @@ private:
   void discoverJoints();
   void discoverFloatingBase();
   void loadPdConfig(const std::string & pd_config_path);
+  void initializeQposFromPdDefaults();
   void initializeBuffers();
 
   void simulationLoop();
@@ -88,6 +90,7 @@ private:
   double physics_rate_hz_{0.0};
   double pd_control_rate_hz_{0.0};
   double runtime_rate_scale_{1.0};
+  bool initialize_qpos_from_pd_defaults_{true};
   double command_update_period_s_{0.0};
   std::chrono::nanoseconds physics_period_{};
 
