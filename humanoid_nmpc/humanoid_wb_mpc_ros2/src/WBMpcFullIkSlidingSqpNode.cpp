@@ -271,7 +271,7 @@ struct WheelCommandZeroGateConfig {
 };
 
 struct PlanarVelocityCommandFilterState {
-  ulh_low_level_controller::PlanarVelocity velocity;
+  ulh_robot_backend::PlanarVelocity velocity;
   bool initialized = false;
 };
 
@@ -343,7 +343,7 @@ IntegratedPdConfig loadIntegratedPdConfig(const std::string& configPath) {
 }
 
 struct LoadedUlhQpConfig {
-  ulh_low_level_controller::TwoWDTwoWSControllerConfig controllerConfig;
+  ulh_robot_backend::TwoWDTwoWSControllerConfig controllerConfig;
   double commandTimeout = 0.5;
   double gravity = 9.81;
   double wheelFootMass = 0.0;
@@ -396,10 +396,10 @@ LoadedUlhQpConfig loadUlhQpConfig(const std::string& controllerPath, const std::
   qp.qp_drive_torque_weight = readOptionalDouble(controllerNode, "qp_drive_torque_weight", qp.qp_drive_torque_weight);
 
   auto& pd = loadedConfig.controllerConfig.pd;
-  pd.steering = ulh_low_level_controller::PDJointConfig{
+  pd.steering = ulh_robot_backend::PDJointConfig{
       "lower_steering", readOptionalDouble(controllerNode, "steering_feedback_kp", 0.0),
       readOptionalDouble(controllerNode, "steering_feedback_kd", 0.0), 0.0, qp.max_steering_torque};
-  pd.drive = ulh_low_level_controller::PDJointConfig{
+  pd.drive = ulh_robot_backend::PDJointConfig{
       "lower_drive", readOptionalDouble(controllerNode, "drive_feedback_kp", 0.0), 0.0, 0.0, qp.max_drive_torque};
 
   return loadedConfig;
@@ -847,8 +847,23 @@ class FullIkMpcRosInputBridge final {
   // TF Targets
   // --------------------------------------------------------------------------
 
-  PicoTargetSnapshot snapshotTargets() const {
+  PicoTargetSnapshot snapshotTargets() {
     PicoTargetSnapshot targets;
+    if (fullIkConfig_.use_anchor_relative_targets && !fullIkConfig_.target_anchor_frame.empty()) {
+      const std::optional<Eigen::Affine3d> worldToAnchor = lookupAnchorWorldTarget();
+      for (const full_ik_solver::Side side : full_ik_solver::allSides()) {
+        const std::string& handFrame = fullIkConfig_.handTargetFrame(side);
+        const std::string& elbowFrame = fullIkConfig_.elbowTargetFrame(side);
+        const size_t index = full_ik_solver::sideIndex(side);
+
+        targets.handForIk[index] = lookupHeldAnchorTarget(handFrame, heldHandAnchorTargets_[index]);
+        targets.elbowForIk[index] = lookupHeldAnchorTarget(elbowFrame, heldElbowAnchorTargets_[index]);
+        targets.hand[index] = composeWorldTarget(worldToAnchor, targets.handForIk[index]);
+        targets.elbow[index] = composeWorldTarget(worldToAnchor, targets.elbowForIk[index]);
+      }
+      return targets;
+    }
+
     for (const full_ik_solver::Side side : full_ik_solver::allSides()) {
       const std::string& handFrame = fullIkConfig_.handTargetFrame(side);
       const std::string& elbowFrame = fullIkConfig_.elbowTargetFrame(side);
@@ -858,6 +873,25 @@ class FullIkMpcRosInputBridge final {
       targets.elbowForIk[full_ik_solver::sideIndex(side)] = lookupIkTarget(elbowFrame);
     }
     return targets;
+  }
+
+  std::optional<Eigen::Affine3d> lookupHeldAnchorTarget(
+      const std::string& frame,
+      std::optional<Eigen::Affine3d>& heldTarget) {
+    const std::optional<Eigen::Affine3d> liveTarget = lookupAnchorTarget(frame);
+    if (liveTarget.has_value()) {
+      heldTarget = liveTarget;
+    }
+    return heldTarget;
+  }
+
+  static std::optional<Eigen::Affine3d> composeWorldTarget(
+      const std::optional<Eigen::Affine3d>& worldToAnchor,
+      const std::optional<Eigen::Affine3d>& anchorToTarget) {
+    if (!worldToAnchor.has_value() || !anchorToTarget.has_value()) {
+      return std::nullopt;
+    }
+    return worldToAnchor.value() * anchorToTarget.value();
   }
 
   std::optional<Eigen::Affine3d> lookupWorldVisibleTarget(const std::string& frame) const {
@@ -892,6 +926,19 @@ class FullIkMpcRosInputBridge final {
       }
 
       return transformMsgToEigen(worldToAnchor) * anchorToTarget.value();
+    } catch (const tf2::TransformException&) {
+      return std::nullopt;
+    }
+  }
+
+  std::optional<Eigen::Affine3d> lookupAnchorWorldTarget() const {
+    try {
+      const geometry_msgs::msg::TransformStamped worldToAnchor =
+          tfBuffer_.lookupTransform(fullIkConfig_.world_frame, fullIkConfig_.target_anchor_frame, tf2::TimePointZero);
+      if (!isFreshTransform(worldToAnchor)) {
+        return std::nullopt;
+      }
+      return transformMsgToEigen(worldToAnchor);
     } catch (const tf2::TransformException&) {
       return std::nullopt;
     }
@@ -994,6 +1041,8 @@ class FullIkMpcRosInputBridge final {
 
   VelocityAxisConfig velocityAxisConfig_;
   full_ik_solver::PicoButtonReceiver buttonReceiver_;
+  full_ik_solver::OptionalPoseSet heldHandAnchorTargets_;
+  full_ik_solver::OptionalPoseSet heldElbowAnchorTargets_;
 
   mutable tf2_ros::Buffer tfBuffer_;
   tf2_ros::TransformListener tfListener_;
@@ -1054,7 +1103,7 @@ class UlhIntegratedMpcMujocoLoop final {
         leftWheelController_(qpConfig_.controllerConfig),
         rightWheelController_(qpConfig_.controllerConfig),
         nominalNormalForcePerWheel_(0.5 * qpConfig_.wheelFootMass * qpConfig_.gravity),
-        backend_(std::make_unique<ulh_low_level_controller::MujocoSimulatorThread>(
+        backend_(std::make_unique<ulh_robot_backend::MujocoSimulatorThread>(
             config_.modelPath, config_.pdConfigPath, config_.monitorConfigPath, node_, config_.physicsRateHz,
             config_.controlRateHz, config_.runtimeRateScale, config_.initializeQposFromPdDefaults)) {
     if (fullIkReferencePtr_ == nullptr) {
@@ -1069,7 +1118,7 @@ class UlhIntegratedMpcMujocoLoop final {
     validateWheelVelocityFrames();
     initializeJointMaps();
     initializeTorquePublishers();
-    visualizer_ = std::make_unique<ulh_low_level_controller::VisualizerThread>(
+    visualizer_ = std::make_unique<ulh_robot_backend::VisualizerThread>(
         *backend_, node_, config_.visualizerRateHz, config_.jointStatesTopic, config_.worldFrame, config_.baseFrame);
     if (config_.enableMpcTrajectoryVisualization) {
       mpcTrajectoryVisualizer_ = std::make_unique<HumanoidVisualizer>(
@@ -1158,8 +1207,8 @@ class UlhIntegratedMpcMujocoLoop final {
   };
 
   struct InitialBackendObservation {
-    ulh_low_level_controller::JointStates jointStates;
-    ulh_low_level_controller::BaseState baseState;
+    ulh_robot_backend::JointStates jointStates;
+    ulh_robot_backend::BaseState baseState;
     SystemObservation observation;
   };
 
@@ -1239,8 +1288,8 @@ class UlhIntegratedMpcMujocoLoop final {
 
   InitialBackendObservation waitForInitialBackendObservation() {
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
-    ulh_low_level_controller::JointStates jointStates;
-    ulh_low_level_controller::BaseState baseState;
+    ulh_robot_backend::JointStates jointStates;
+    ulh_robot_backend::BaseState baseState;
     while (rclcpp::ok() && std::chrono::steady_clock::now() < deadline) {
       if (backend_->getRobotStates(jointStates, baseState)) {
         InitialBackendObservation initialObservation{jointStates, baseState, makeObservation(jointStates, baseState)};
@@ -1284,7 +1333,7 @@ class UlhIntegratedMpcMujocoLoop final {
                 initialJointSample(initialObservation.jointStates).c_str());
   }
 
-  std::string initialJointSample(const ulh_low_level_controller::JointStates& jointStates) const {
+  std::string initialJointSample(const ulh_robot_backend::JointStates& jointStates) const {
     const std::unordered_map<std::string, std::size_t> stateIndexByName = makeStateIndexMap(jointStates);
     std::ostringstream stream;
     const std::size_t sampleCount = std::min<std::size_t>(6, interface_.modelSettings().mpcModelJointNames.size());
@@ -1304,8 +1353,8 @@ class UlhIntegratedMpcMujocoLoop final {
     return stream.str();
   }
 
-  SystemObservation makeObservation(const ulh_low_level_controller::JointStates& jointStates,
-                                    const ulh_low_level_controller::BaseState& baseState) {
+  SystemObservation makeObservation(const ulh_robot_backend::JointStates& jointStates,
+                                    const ulh_robot_backend::BaseState& baseState) {
     SystemObservation observation;
     observation.time = jointStates.observation_timestamp;
     observation.state = vector_t::Zero(mpcRobotModel_.getStateDim());
@@ -1354,7 +1403,7 @@ class UlhIntegratedMpcMujocoLoop final {
     return observation;
   }
 
-  std::unordered_map<std::string, std::size_t> makeStateIndexMap(const ulh_low_level_controller::JointStates& jointStates) const {
+  std::unordered_map<std::string, std::size_t> makeStateIndexMap(const ulh_robot_backend::JointStates& jointStates) const {
     std::unordered_map<std::string, std::size_t> indexByName;
     indexByName.reserve(jointStates.joint_names.size());
     for (std::size_t i = 0; i < jointStates.joint_names.size(); ++i) {
@@ -1407,8 +1456,8 @@ class UlhIntegratedMpcMujocoLoop final {
       auto nextWakeup = std::chrono::steady_clock::now();
       double lastControlTime = std::numeric_limits<double>::quiet_NaN();
       while (rclcpp::ok() && !stopRequested_.load()) {
-        ulh_low_level_controller::JointStates jointStates;
-        ulh_low_level_controller::BaseState baseState;
+        ulh_robot_backend::JointStates jointStates;
+        ulh_robot_backend::BaseState baseState;
         if (backend_->getRobotStates(jointStates, baseState)) {
           currentObservation_ = makeObservation(jointStates, baseState);
           mpcMrtInterface_.setCurrentObservation(currentObservation_);
@@ -1439,14 +1488,14 @@ class UlhIntegratedMpcMujocoLoop final {
     mpcTrajectoryVisualizer_->update(currentObservation_, mpcMrtInterface_.getPolicy(), mpcMrtInterface_.getCommand());
   }
 
-  TorqueComponents composeCommand(const ulh_low_level_controller::JointStates& jointStates, const PolicySample& policy, double dt) {
+  TorqueComponents composeCommand(const ulh_robot_backend::JointStates& jointStates, const PolicySample& policy, double dt) {
     TorqueComponents components;
     components.jointNames = backendJointNames_;
     components.total.assign(backendJointNames_.size(), 0.0);
     components.pd.assign(backendJointNames_.size(), 0.0);
     components.feedforward.assign(backendJointNames_.size(), 0.0);
 
-    ulh_low_level_controller::JointCmd command = backend_->getDefaultJointCmd();
+    ulh_robot_backend::JointCmd command = backend_->getDefaultJointCmd();
     command.joint_names = backendJointNames_;
     if (command.joint_position.size() != backendJointNames_.size()) {
       command.joint_position.assign(backendJointNames_.size(), 0.0);
@@ -1508,9 +1557,9 @@ class UlhIntegratedMpcMujocoLoop final {
     return components;
   }
 
-  void computePdComponents(const ulh_low_level_controller::JointStates& jointStates,
+  void computePdComponents(const ulh_robot_backend::JointStates& jointStates,
                            const std::unordered_map<std::string, std::size_t>& stateIndexByName,
-                           const ulh_low_level_controller::JointCmd& command,
+                           const ulh_robot_backend::JointCmd& command,
                            TorqueComponents& components) const {
     for (std::size_t i = 0; i < backendJointNames_.size(); ++i) {
       const std::string& jointName = backendJointNames_[i];
@@ -1525,7 +1574,7 @@ class UlhIntegratedMpcMujocoLoop final {
   }
 
   double computePdTorque(const JointCommandGain& gain,
-                         const ulh_low_level_controller::JointStates& jointStates,
+                         const ulh_robot_backend::JointStates& jointStates,
                          const std::unordered_map<std::string, std::size_t>& stateIndexByName,
                          const std::string& jointName,
                          double desiredPosition,
@@ -1540,28 +1589,28 @@ class UlhIntegratedMpcMujocoLoop final {
     return gain.kp * (desiredPosition - measuredPosition) + gain.kd * (desiredVelocity - measuredVelocity);
   }
 
-  void appendWheelCommand(const ulh_low_level_controller::JointStates& jointStates,
+  void appendWheelCommand(const ulh_robot_backend::JointStates& jointStates,
                           const std::unordered_map<std::string, std::size_t>& stateIndexByName,
                           const PolicySample& policy,
                           double observationTime,
                           double dt,
-                          ulh_low_level_controller::JointCmd& command,
+                          ulh_robot_backend::JointCmd& command,
                           TorqueComponents& components) {
     const vector4_t externalBaseCommand = fullIkReferencePtr_->latestBaseVelocityCommand();
     const bool gateWheelVelocity = shouldGateWheelVelocity(externalBaseCommand);
 
-    const ulh_low_level_controller::PlanarVelocity rawLeftVelocity =
+    const ulh_robot_backend::PlanarVelocity rawLeftVelocity =
         mpcContactVelocityInWheelLocalFrame(policy, config_.leftContactFrame, config_.leftWheelLocalFrame);
-    const ulh_low_level_controller::PlanarVelocity rawRightVelocity =
+    const ulh_robot_backend::PlanarVelocity rawRightVelocity =
         mpcContactVelocityInWheelLocalFrame(policy, config_.rightContactFrame, config_.rightWheelLocalFrame);
-    const ulh_low_level_controller::PlanarVelocity commandedLeftVelocity =
-        gateWheelVelocity ? ulh_low_level_controller::PlanarVelocity{} : rawLeftVelocity;
-    const ulh_low_level_controller::PlanarVelocity commandedRightVelocity =
-        gateWheelVelocity ? ulh_low_level_controller::PlanarVelocity{} : rawRightVelocity;
+    const ulh_robot_backend::PlanarVelocity commandedLeftVelocity =
+        gateWheelVelocity ? ulh_robot_backend::PlanarVelocity{} : rawLeftVelocity;
+    const ulh_robot_backend::PlanarVelocity commandedRightVelocity =
+        gateWheelVelocity ? ulh_robot_backend::PlanarVelocity{} : rawRightVelocity;
 
-    const ulh_low_level_controller::PlanarVelocity leftVelocity =
+    const ulh_robot_backend::PlanarVelocity leftVelocity =
         filterWheelVelocity(commandedLeftVelocity, leftWheelCommandFilter_, dt);
-    const ulh_low_level_controller::PlanarVelocity rightVelocity =
+    const ulh_robot_backend::PlanarVelocity rightVelocity =
         filterWheelVelocity(commandedRightVelocity, rightWheelCommandFilter_, dt);
     printWheelCommandDiagnostic(
         observationTime, externalBaseCommand, gateWheelVelocity, rawLeftVelocity, rawRightVelocity, leftVelocity, rightVelocity);
@@ -1585,10 +1634,10 @@ class UlhIntegratedMpcMujocoLoop final {
   void printWheelCommandDiagnostic(double observationTime,
                                    const vector4_t& externalBaseCommand,
                                    bool gateWheelVelocity,
-                                   const ulh_low_level_controller::PlanarVelocity& rawLeftVelocity,
-                                   const ulh_low_level_controller::PlanarVelocity& rawRightVelocity,
-                                   const ulh_low_level_controller::PlanarVelocity& leftVelocity,
-                                   const ulh_low_level_controller::PlanarVelocity& rightVelocity) const {
+                                   const ulh_robot_backend::PlanarVelocity& rawLeftVelocity,
+                                   const ulh_robot_backend::PlanarVelocity& rawRightVelocity,
+                                   const ulh_robot_backend::PlanarVelocity& leftVelocity,
+                                   const ulh_robot_backend::PlanarVelocity& rightVelocity) const {
     if (!std::isfinite(observationTime) || observationTime - lastWheelCommandDiagnosticTime_ < 1.0) {
       return;
     }
@@ -1607,8 +1656,8 @@ class UlhIntegratedMpcMujocoLoop final {
     return std::sqrt(command(0) * command(0) + command(1) * command(1) + command(3) * command(3));
   }
 
-  ulh_low_level_controller::PlanarVelocity filterWheelVelocity(
-      const ulh_low_level_controller::PlanarVelocity& rawVelocity,
+  ulh_robot_backend::PlanarVelocity filterWheelVelocity(
+      const ulh_robot_backend::PlanarVelocity& rawVelocity,
       PlanarVelocityCommandFilterState& filterState,
       double dt) const {
     if (!isFinite(rawVelocity)) {
@@ -1621,13 +1670,13 @@ class UlhIntegratedMpcMujocoLoop final {
     }
 
     if (!filterState.initialized) {
-      filterState.velocity = ulh_low_level_controller::PlanarVelocity{};
+      filterState.velocity = ulh_robot_backend::PlanarVelocity{};
       filterState.initialized = true;
     }
 
     const double boundedDt = std::clamp(dt, 1.0e-4, 0.05);
     const double alpha = lowPassAlphaFromCutoff(config_.wheelCommandFilter.cutoffHz, boundedDt);
-    ulh_low_level_controller::PlanarVelocity target;
+    ulh_robot_backend::PlanarVelocity target;
     target.x = filterState.velocity.x + alpha * (rawVelocity.x - filterState.velocity.x);
     target.y = filterState.velocity.y + alpha * (rawVelocity.y - filterState.velocity.y);
     target.yaw = filterState.velocity.yaw + alpha * (rawVelocity.yaw - filterState.velocity.yaw);
@@ -1640,7 +1689,7 @@ class UlhIntegratedMpcMujocoLoop final {
     return filterState.velocity;
   }
 
-  static bool isFinite(const ulh_low_level_controller::PlanarVelocity& velocity) {
+  static bool isFinite(const ulh_robot_backend::PlanarVelocity& velocity) {
     return std::isfinite(velocity.x) && std::isfinite(velocity.y) && std::isfinite(velocity.yaw);
   }
 
@@ -1657,10 +1706,10 @@ class UlhIntegratedMpcMujocoLoop final {
     return dt / (rc + dt);
   }
 
-  ulh_low_level_controller::PlanarVelocity mpcContactVelocityInWheelLocalFrame(const PolicySample& policy,
+  ulh_robot_backend::PlanarVelocity mpcContactVelocityInWheelLocalFrame(const PolicySample& policy,
                                                                                const std::string& contactFrameName,
                                                                                const std::string& wheelLocalFrameName) {
-    ulh_low_level_controller::PlanarVelocity velocity;
+    ulh_robot_backend::PlanarVelocity velocity;
     const auto& model = interface_.getPinocchioInterface().getModel();
     pinocchio::Data data(model);
     const pinocchio::FrameIndex contactFrameId = model.getFrameId(contactFrameName);
@@ -1691,14 +1740,14 @@ class UlhIntegratedMpcMujocoLoop final {
     return velocity;
   }
 
-  ulh_low_level_controller::TwoWDTwoWSControllerInput makeWheelInput(
-      const ulh_low_level_controller::JointStates& jointStates,
+  ulh_robot_backend::TwoWDTwoWSControllerInput makeWheelInput(
+      const ulh_robot_backend::JointStates& jointStates,
       const std::unordered_map<std::string, std::size_t>& stateIndexByName,
       const std::array<std::string, 2>& steeringJoints,
       const std::array<std::string, 2>& driveJoints,
-      const ulh_low_level_controller::PlanarVelocity& desiredVelocity,
+      const ulh_robot_backend::PlanarVelocity& desiredVelocity,
       double dt) const {
-    ulh_low_level_controller::TwoWDTwoWSControllerInput input;
+    ulh_robot_backend::TwoWDTwoWSControllerInput input;
     input.desired_local_velocity = desiredVelocity;
     input.normal_force_per_wheel = nominalNormalForcePerWheel_;
     input.dt = dt;
@@ -1725,10 +1774,10 @@ class UlhIntegratedMpcMujocoLoop final {
     return std::isfinite(value);
   }
 
-  void writeWheelOutput(const ulh_low_level_controller::TwoWDTwoWSControllerOutput& output,
+  void writeWheelOutput(const ulh_robot_backend::TwoWDTwoWSControllerOutput& output,
                         const std::array<std::string, 2>& steeringJoints,
                         const std::array<std::string, 2>& driveJoints,
-                        ulh_low_level_controller::JointCmd& command,
+                        ulh_robot_backend::JointCmd& command,
                         TorqueComponents& components) {
     for (std::size_t i = 0; i < output.module_torque.size(); ++i) {
       writeFeedforwardTorque(steeringJoints[i], output.module_torque[i].steering_command, command, components);
@@ -1738,7 +1787,7 @@ class UlhIntegratedMpcMujocoLoop final {
 
   void writeFeedforwardTorque(const std::string& jointName,
                               double torque,
-                              ulh_low_level_controller::JointCmd& command,
+                              ulh_robot_backend::JointCmd& command,
                               TorqueComponents& components) {
     const auto backendIt = backendJointIndexByName_.find(jointName);
     if (backendIt == backendJointIndexByName_.end()) {
@@ -1855,13 +1904,13 @@ class UlhIntegratedMpcMujocoLoop final {
   std::shared_ptr<std::atomic<double>> mpcObservationTime_;
   IntegratedPdConfig pdConfig_;
   LoadedUlhQpConfig qpConfig_;
-  ulh_low_level_controller::TwoWDTwoWSControllerCore leftWheelController_;
-  ulh_low_level_controller::TwoWDTwoWSControllerCore rightWheelController_;
+  ulh_robot_backend::TwoWDTwoWSControllerCore leftWheelController_;
+  ulh_robot_backend::TwoWDTwoWSControllerCore rightWheelController_;
   PlanarVelocityCommandFilterState leftWheelCommandFilter_;
   PlanarVelocityCommandFilterState rightWheelCommandFilter_;
   double nominalNormalForcePerWheel_ = 0.0;
-  std::unique_ptr<ulh_low_level_controller::RobotBackEndInterface> backend_;
-  std::unique_ptr<ulh_low_level_controller::VisualizerThread> visualizer_;
+  std::unique_ptr<ulh_robot_backend::RobotBackEndInterface> backend_;
+  std::unique_ptr<ulh_robot_backend::VisualizerThread> visualizer_;
   std::unique_ptr<HumanoidVisualizer> mpcTrajectoryVisualizer_;
 
   std::vector<std::string> backendJointNames_;
@@ -1952,13 +2001,13 @@ int main(int argc, char** argv) {
     ulhConfig.modelPath = declareAndGet<std::string>(
         *nodeHandle, "ulh_mujoco.model_path", packageShareFile("wheel_g1_description", {"mujoco", "wheel_g1.xml"}));
     ulhConfig.pdConfigPath = declareAndGet<std::string>(
-        *nodeHandle, "ulh_mujoco.pd_config_path", packageShareFile("ulh_low_level_controller", {"config", "g1_mpc_mujoco_pd.yaml"}));
+        *nodeHandle, "ulh_mujoco.pd_config_path", packageShareFile("ulh_robot_backend", {"config", "g1_mpc_mujoco_pd.yaml"}));
     ulhConfig.monitorConfigPath = declareAndGet<std::string>(
-        *nodeHandle, "ulh_mujoco.monitor_config_path", packageShareFile("ulh_low_level_controller", {"config", "monitor.yaml"}));
+        *nodeHandle, "ulh_mujoco.monitor_config_path", packageShareFile("ulh_robot_backend", {"config", "monitor.yaml"}));
     ulhConfig.qpConfigPath = declareAndGet<std::string>(
-        *nodeHandle, "ulh_mujoco.qp_config_path", packageShareFile("ulh_low_level_controller", {"config", "controller.yaml"}));
+        *nodeHandle, "ulh_mujoco.qp_config_path", packageShareFile("ulh_robot_backend", {"config", "controller.yaml"}));
     ulhConfig.modelInfoPath = declareAndGet<std::string>(
-        *nodeHandle, "ulh_mujoco.model_info_path", packageShareFile("ulh_low_level_controller", {"config", "wheel_g1_model_info.yaml"}));
+        *nodeHandle, "ulh_mujoco.model_info_path", packageShareFile("ulh_robot_backend", {"config", "wheel_g1_model_info.yaml"}));
     ulhConfig.wheelCommandFilter = loadWheelCommandFilterConfig(ulhConfig.qpConfigPath, ulhConfig.wheelCommandFilter);
     ulhConfig.wheelCommandZeroGate = loadWheelCommandZeroGateConfig(ulhConfig.qpConfigPath, ulhConfig.wheelCommandZeroGate);
     ulhConfig.physicsRateHz = declareAndGet<double>(*nodeHandle, "ulh_mujoco.physics_rate_hz", ulhConfig.physicsRateHz);

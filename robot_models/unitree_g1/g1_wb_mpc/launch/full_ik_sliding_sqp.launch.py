@@ -18,7 +18,7 @@ def generate_launch_description():
     common_ros2_dir = get_package_share_directory("humanoid_common_mpc_ros2")
     common_mpc_dir = get_package_share_directory("humanoid_common_mpc")
     full_ik_solver_dir = get_package_share_directory("full_ik_solver")
-    ulh_low_level_dir = get_package_share_directory("ulh_low_level_controller")
+    ulh_robot_backend_dir = get_package_share_directory("ulh_robot_backend")
     ubuntu_terminal_script = os.path.join(g1_wb_mpc_dir, "launch/ubuntu_gnome_terminal.bash")
 
     ld = launch.LaunchDescription()
@@ -98,6 +98,9 @@ def generate_launch_description():
     ld.add_action(DeclareLaunchArgument("pico_terminal_title", default_value="Pico TF Broadcaster"))
     ld.add_action(DeclareLaunchArgument("pico_start_service", default_value="false"))
     ld.add_action(DeclareLaunchArgument("pico_publish_rate", default_value="60.0"))
+    ld.add_action(DeclareLaunchArgument("pico_publish_tf", default_value=""))
+    ld.add_action(DeclareLaunchArgument("pico_publish_joystick", default_value=""))
+    ld.add_action(DeclareLaunchArgument("pico_publish_button_events", default_value=""))
     ld.add_action(DeclareLaunchArgument("pico_vx_scale", default_value="0.35"))
     ld.add_action(DeclareLaunchArgument("pico_vy_scale", default_value="0.35"))
     ld.add_action(DeclareLaunchArgument("pico_height_scale", default_value="0.0"))
@@ -157,25 +160,25 @@ def generate_launch_description():
     ld.add_action(
         DeclareLaunchArgument(
             "ulh_mujoco_pd_config_path",
-            default_value=os.path.join(ulh_low_level_dir, "config/g1_mpc_mujoco_pd.yaml"),
+            default_value=os.path.join(ulh_robot_backend_dir, "config/g1_mpc_mujoco_pd.yaml"),
         )
     )
     ld.add_action(
         DeclareLaunchArgument(
             "ulh_mujoco_monitor_config_path",
-            default_value=os.path.join(ulh_low_level_dir, "config/monitor.yaml"),
+            default_value=os.path.join(ulh_robot_backend_dir, "config/monitor.yaml"),
         )
     )
     ld.add_action(
         DeclareLaunchArgument(
             "ulh_mujoco_qp_config_path",
-            default_value=os.path.join(ulh_low_level_dir, "config/controller.yaml"),
+            default_value=os.path.join(ulh_robot_backend_dir, "config/controller.yaml"),
         )
     )
     ld.add_action(
         DeclareLaunchArgument(
             "ulh_mujoco_model_info_path",
-            default_value=os.path.join(ulh_low_level_dir, "config/wheel_g1_model_info.yaml"),
+            default_value=os.path.join(ulh_robot_backend_dir, "config/wheel_g1_model_info.yaml"),
         )
     )
     ld.add_action(DeclareLaunchArgument("ulh_mujoco_physics_rate_hz", default_value="2000.0"))
@@ -314,6 +317,9 @@ def generate_launch_description():
                 "parent_frame": "world",
                 "reference_frame": "",
                 "publish_rate": LaunchConfiguration("pico_publish_rate"),
+                "publish_tf": LaunchConfiguration("pico_publish_tf"),
+                "publish_joystick": LaunchConfiguration("pico_publish_joystick"),
+                "publish_button_events": LaunchConfiguration("pico_publish_button_events"),
                 "start_service": LaunchConfiguration("pico_start_service"),
                 "broadcast_headset": "true",
                 "broadcast_controllers": "true",
@@ -336,6 +342,27 @@ def generate_launch_description():
                     LaunchConfiguration("pico_publish_rate"),
                     " start_service:=",
                     LaunchConfiguration("pico_start_service"),
+                    PythonExpression([
+                        "'' if '",
+                        LaunchConfiguration("pico_publish_tf"),
+                        "' == '' else ' publish_tf:=",
+                        LaunchConfiguration("pico_publish_tf"),
+                        "'",
+                    ]),
+                    PythonExpression([
+                        "'' if '",
+                        LaunchConfiguration("pico_publish_joystick"),
+                        "' == '' else ' publish_joystick:=",
+                        LaunchConfiguration("pico_publish_joystick"),
+                        "'",
+                    ]),
+                    PythonExpression([
+                        "'' if '",
+                        LaunchConfiguration("pico_publish_button_events"),
+                        "' == '' else ' publish_button_events:=",
+                        LaunchConfiguration("pico_publish_button_events"),
+                        "'",
+                    ]),
                     " broadcast_headset:=true broadcast_controllers:=true; "
                     "echo; echo '[pico terminal] process exited, shell kept open'; exec bash",
                 ],
@@ -467,7 +494,7 @@ def generate_launch_description():
     )
     ld.add_action(
         Node(
-            package="ulh_low_level_controller",
+            package="ulh_robot_backend",
             executable="ulh_torque_margin_monitor_node",
             name="ulh_torque_margin_monitor",
             output="screen",
@@ -491,7 +518,7 @@ def generate_launch_description():
                 [
                     "source /opt/ros/jazzy/setup.bash && "
                     "source /wb_humanoid_mpc_ws/install/local_setup.bash && "
-                    "ros2 run ulh_low_level_controller ulh_torque_margin_monitor_node --ros-args "
+                    "ros2 run ulh_robot_backend ulh_torque_margin_monitor_node --ros-args "
                     "-r __node:=ulh_torque_margin_monitor "
                     "-p top_n:=",
                     LaunchConfiguration("torque_margin_monitor_top_n"),

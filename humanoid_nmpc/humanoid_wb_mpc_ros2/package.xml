@@ -33,7 +33,7 @@
   <depend>humanoid_common_mpc_ros2</depend>
   <depend>ocs2_pinocchio_interface</depend>
   <depend>mujoco_sim_interface</depend>
-  <depend>ulh_low_level_controller</depend>
+  <depend>ulh_robot_backend</depend>
   <depend>wheel_g1_description</depend>
   <depend>yaml-cpp</depend>
 

@@ -63,6 +63,9 @@ BUILD_TESTING ?= ON
 BUILD_WITH_NINJA ?= ON
 PARALLEL_JOBS ?= 6
 CPP_VERSION ?= -std=c++20
+PICO_PUBLISH_TF ?=
+PICO_PUBLISH_JOYSTICK ?=
+PICO_PUBLISH_BUTTON_EVENTS ?=
 
 ############################################################
 # Set flags based on configuration 
@@ -101,6 +104,11 @@ COMMON_COLCON_BUILD_FLAGS ?= \
 ############################################################
 # Define build and test targets
 ############################################################
+PICO_OUTPUT_LAUNCH_ARGS = \
+	$(if $(strip $(PICO_PUBLISH_TF)),pico_publish_tf:=$(PICO_PUBLISH_TF)) \
+	$(if $(strip $(PICO_PUBLISH_JOYSTICK)),pico_publish_joystick:=$(PICO_PUBLISH_JOYSTICK)) \
+	$(if $(strip $(PICO_PUBLISH_BUTTON_EVENTS)),pico_publish_button_events:=$(PICO_PUBLISH_BUTTON_EVENTS))
+
 define default-build-package
 	cd ${build_dir} && \
 	export MAKEFLAGS="-j ${PARALLEL_JOBS} -d" && \
@@ -249,21 +257,24 @@ launch-wb-g1-full-ik-sliding-ulh-mujoco:
 	cd ${build_dir} && \
 	source ${ros_source_file} && \
 	source install/local_setup.bash && \
-	ros2 launch g1_wb_mpc full_ik_sliding_sqp.launch.py ulh_mujoco:=true use_sim_time:=true $(ARGS)
+	ros2 launch g1_wb_mpc full_ik_sliding_sqp.launch.py ulh_mujoco:=true use_sim_time:=true \
+		$(PICO_OUTPUT_LAUNCH_ARGS) $(ARGS)
 
 launch-wb-g1-full-ik-sliding-ulh-mujoco-pd-only:
 	cd ${build_dir} && \
 	source ${ros_source_file} && \
 	source install/local_setup.bash && \
 	ros2 launch g1_wb_mpc full_ik_sliding_sqp.launch.py ulh_mujoco:=true use_sim_time:=true \
-		ulh_mujoco_enable_mpc_command:=false ulh_mujoco_enable_feedforward:=false $(ARGS)
+		ulh_mujoco_enable_mpc_command:=false ulh_mujoco_enable_feedforward:=false \
+		$(PICO_OUTPUT_LAUNCH_ARGS) $(ARGS)
 
 launch-wb-g1-full-ik-sliding-ulh-mujoco-mpc-pd:
 	cd ${build_dir} && \
 	source ${ros_source_file} && \
 	source install/local_setup.bash && \
 	ros2 launch g1_wb_mpc full_ik_sliding_sqp.launch.py ulh_mujoco:=true use_sim_time:=true \
-		ulh_mujoco_enable_mpc_command:=true ulh_mujoco_enable_feedforward:=false $(ARGS)
+		ulh_mujoco_enable_mpc_command:=true ulh_mujoco_enable_feedforward:=false \
+		$(PICO_OUTPUT_LAUNCH_ARGS) $(ARGS)
 
 monitor-wb-g1-pico-cmd:
 	cd ${build_dir} && \
@@ -275,7 +286,7 @@ monitor-wb-g1-torque-margin:
 	cd ${build_dir} && \
 	source ${ros_source_file} && \
 	source install/local_setup.bash && \
-	ros2 run ulh_low_level_controller ulh_torque_margin_monitor_node --ros-args $(ARGS)
+	ros2 run ulh_robot_backend ulh_torque_margin_monitor_node --ros-args $(ARGS)
 
 launch-wb-g1-ik-sim:
 	cd ${build_dir} && \
