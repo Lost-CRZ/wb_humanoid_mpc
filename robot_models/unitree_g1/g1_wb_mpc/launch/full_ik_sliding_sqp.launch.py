@@ -4,7 +4,7 @@ from ament_index_python.packages import get_package_share_directory
 
 import launch
 from launch.actions import DeclareLaunchArgument, ExecuteProcess, IncludeLaunchDescription, TimerAction
-from launch.conditions import IfCondition
+from launch.conditions import IfCondition, UnlessCondition
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import Command, LaunchConfiguration, PathJoinSubstitution, PythonExpression
 from launch_ros.actions import Node
@@ -18,6 +18,7 @@ def generate_launch_description():
     common_ros2_dir = get_package_share_directory("humanoid_common_mpc_ros2")
     common_mpc_dir = get_package_share_directory("humanoid_common_mpc")
     full_ik_solver_dir = get_package_share_directory("full_ik_solver")
+    ulh_low_level_dir = get_package_share_directory("ulh_low_level_controller")
     ubuntu_terminal_script = os.path.join(g1_wb_mpc_dir, "launch/ubuntu_gnome_terminal.bash")
 
     ld = launch.LaunchDescription()
@@ -57,6 +58,20 @@ def generate_launch_description():
         DeclareLaunchArgument(
             "rvizconfig",
             default_value=os.path.join(common_ros2_dir, "rviz/humanoid.rviz"),
+        )
+    )
+    ld.add_action(
+        DeclareLaunchArgument(
+            "launch_rviz",
+            default_value="true",
+            description="Launch RViz. Set false for headless smoke tests.",
+        )
+    )
+    ld.add_action(
+        DeclareLaunchArgument(
+            "use_sim_time",
+            default_value="false",
+            description="Use /clock. Set true for the integrated MuJoCo path because its visualization TF is stamped with simulation time.",
         )
     )
     ld.add_action(
@@ -118,6 +133,59 @@ def generate_launch_description():
             description="Delay dummy sim startup so the MPC reset service and policy publisher are ready first.",
         )
     )
+    ld.add_action(
+        DeclareLaunchArgument(
+            "ulh_mujoco",
+            default_value="false",
+            description="Run the full-IK sliding MPC node with the shared-memory ULH MuJoCo backend instead of the dummy sim.",
+        )
+    )
+    ld.add_action(
+        DeclareLaunchArgument(
+            "ulh_mujoco_model_path",
+            default_value=os.path.join(wheel_g1_description_dir, "mujoco/wheel_g1.xml"),
+        )
+    )
+    ld.add_action(
+        DeclareLaunchArgument(
+            "ulh_mujoco_pd_config_path",
+            default_value=os.path.join(ulh_low_level_dir, "config/g1_mpc_mujoco_pd.yaml"),
+        )
+    )
+    ld.add_action(
+        DeclareLaunchArgument(
+            "ulh_mujoco_monitor_config_path",
+            default_value=os.path.join(ulh_low_level_dir, "config/monitor.yaml"),
+        )
+    )
+    ld.add_action(
+        DeclareLaunchArgument(
+            "ulh_mujoco_qp_config_path",
+            default_value=os.path.join(ulh_low_level_dir, "config/controller.yaml"),
+        )
+    )
+    ld.add_action(
+        DeclareLaunchArgument(
+            "ulh_mujoco_model_info_path",
+            default_value=os.path.join(ulh_low_level_dir, "config/wheel_g1_model_info.yaml"),
+        )
+    )
+    ld.add_action(DeclareLaunchArgument("ulh_mujoco_physics_rate_hz", default_value="2000.0"))
+    ld.add_action(DeclareLaunchArgument("ulh_mujoco_control_rate_hz", default_value="500.0"))
+    ld.add_action(DeclareLaunchArgument("ulh_mujoco_mpc_rate_hz", default_value="50.0"))
+    ld.add_action(DeclareLaunchArgument("ulh_mujoco_visualizer_rate_hz", default_value="150.0"))
+    ld.add_action(DeclareLaunchArgument("ulh_mujoco_runtime_rate_scale", default_value="1.0"))
+    ld.add_action(DeclareLaunchArgument("ulh_mujoco_policy_lookahead_s", default_value="0.005"))
+    ld.add_action(DeclareLaunchArgument("ulh_mujoco_joint_states_topic", default_value="joint_states"))
+    ld.add_action(DeclareLaunchArgument("ulh_mujoco_world_frame", default_value="world"))
+    ld.add_action(DeclareLaunchArgument("ulh_mujoco_base_frame", default_value="pelvis"))
+    ld.add_action(DeclareLaunchArgument("ulh_mujoco_left_contact_frame", default_value="foot_l_contact"))
+    ld.add_action(DeclareLaunchArgument("ulh_mujoco_right_contact_frame", default_value="foot_r_contact"))
+    ld.add_action(DeclareLaunchArgument("launch_torque_margin_monitor", default_value="true"))
+    ld.add_action(DeclareLaunchArgument("launch_torque_margin_monitor_terminal", default_value="true"))
+    ld.add_action(DeclareLaunchArgument("torque_margin_monitor_terminal_title", default_value="Torque Margin Monitor"))
+    ld.add_action(DeclareLaunchArgument("torque_margin_monitor_top_n", default_value="8"))
+    ld.add_action(DeclareLaunchArgument("torque_margin_monitor_print_rate", default_value="5.0"))
 
     launch_pico_in_terminal = IfCondition(
         PythonExpression(
@@ -160,6 +228,32 @@ def generate_launch_description():
                 LaunchConfiguration("launch_pico_monitor"),
                 "'.lower() == 'true' and '",
                 LaunchConfiguration("launch_pico_monitor_terminal"),
+                "'.lower() != 'true'",
+            ]
+        )
+    )
+    launch_torque_monitor_in_terminal = IfCondition(
+        PythonExpression(
+            [
+                "'",
+                LaunchConfiguration("ulh_mujoco"),
+                "'.lower() == 'true' and '",
+                LaunchConfiguration("launch_torque_margin_monitor"),
+                "'.lower() == 'true' and '",
+                LaunchConfiguration("launch_torque_margin_monitor_terminal"),
+                "'.lower() == 'true'",
+            ]
+        )
+    )
+    launch_torque_monitor_in_output = IfCondition(
+        PythonExpression(
+            [
+                "'",
+                LaunchConfiguration("ulh_mujoco"),
+                "'.lower() == 'true' and '",
+                LaunchConfiguration("launch_torque_margin_monitor"),
+                "'.lower() == 'true' and '",
+                LaunchConfiguration("launch_torque_margin_monitor_terminal"),
                 "'.lower() != 'true'",
             ]
         )
@@ -225,6 +319,23 @@ def generate_launch_description():
                     "pico_velocity.deadband": ParameterValue(LaunchConfiguration("pico_velocity_deadband"), value_type=float),
                     "pico_monitor.enabled": ParameterValue(LaunchConfiguration("print_pico_in_mpc_terminal"), value_type=bool),
                     "robot.full_urdf_path": LaunchConfiguration("description_name"),
+                    "ulh_mujoco.enabled": ParameterValue(LaunchConfiguration("ulh_mujoco"), value_type=bool),
+                    "ulh_mujoco.model_path": LaunchConfiguration("ulh_mujoco_model_path"),
+                    "ulh_mujoco.pd_config_path": LaunchConfiguration("ulh_mujoco_pd_config_path"),
+                    "ulh_mujoco.monitor_config_path": LaunchConfiguration("ulh_mujoco_monitor_config_path"),
+                    "ulh_mujoco.qp_config_path": LaunchConfiguration("ulh_mujoco_qp_config_path"),
+                    "ulh_mujoco.model_info_path": LaunchConfiguration("ulh_mujoco_model_info_path"),
+                    "ulh_mujoco.physics_rate_hz": ParameterValue(LaunchConfiguration("ulh_mujoco_physics_rate_hz"), value_type=float),
+                    "ulh_mujoco.control_rate_hz": ParameterValue(LaunchConfiguration("ulh_mujoco_control_rate_hz"), value_type=float),
+                    "ulh_mujoco.mpc_rate_hz": ParameterValue(LaunchConfiguration("ulh_mujoco_mpc_rate_hz"), value_type=float),
+                    "ulh_mujoco.visualizer_rate_hz": ParameterValue(LaunchConfiguration("ulh_mujoco_visualizer_rate_hz"), value_type=float),
+                    "ulh_mujoco.runtime_rate_scale": ParameterValue(LaunchConfiguration("ulh_mujoco_runtime_rate_scale"), value_type=float),
+                    "ulh_mujoco.policy_lookahead_s": ParameterValue(LaunchConfiguration("ulh_mujoco_policy_lookahead_s"), value_type=float),
+                    "ulh_mujoco.joint_states_topic": LaunchConfiguration("ulh_mujoco_joint_states_topic"),
+                    "ulh_mujoco.world_frame": LaunchConfiguration("ulh_mujoco_world_frame"),
+                    "ulh_mujoco.base_frame": LaunchConfiguration("ulh_mujoco_base_frame"),
+                    "ulh_mujoco.left_contact_frame": LaunchConfiguration("ulh_mujoco_left_contact_frame"),
+                    "ulh_mujoco.right_contact_frame": LaunchConfiguration("ulh_mujoco_right_contact_frame"),
                 },
             ],
             arguments=[
@@ -293,6 +404,45 @@ def generate_launch_description():
     )
     ld.add_action(
         Node(
+            package="ulh_low_level_controller",
+            executable="ulh_torque_margin_monitor_node",
+            name="ulh_torque_margin_monitor",
+            output="screen",
+            condition=launch_torque_monitor_in_output,
+            parameters=[
+                {
+                    "top_n": ParameterValue(LaunchConfiguration("torque_margin_monitor_top_n"), value_type=int),
+                    "print_rate_hz": ParameterValue(LaunchConfiguration("torque_margin_monitor_print_rate"), value_type=float),
+                },
+            ],
+        )
+    )
+    ld.add_action(
+        ExecuteProcess(
+            cmd=[
+                "bash",
+                ubuntu_terminal_script,
+                LaunchConfiguration("torque_margin_monitor_terminal_title"),
+                "bash",
+                "-lc",
+                [
+                    "source /opt/ros/jazzy/setup.bash && "
+                    "source /wb_humanoid_mpc_ws/install/local_setup.bash && "
+                    "ros2 run ulh_low_level_controller ulh_torque_margin_monitor_node --ros-args "
+                    "-r __node:=ulh_torque_margin_monitor "
+                    "-p top_n:=",
+                    LaunchConfiguration("torque_margin_monitor_top_n"),
+                    " -p print_rate_hz:=",
+                    LaunchConfiguration("torque_margin_monitor_print_rate"),
+                    "; echo; echo '[torque monitor terminal] process exited, shell kept open'; exec bash",
+                ],
+            ],
+            output="screen",
+            condition=launch_torque_monitor_in_terminal,
+        )
+    )
+    ld.add_action(
+        Node(
             package="tf2_ros",
             executable="static_transform_publisher",
             name="left_hand_target_tf",
@@ -346,6 +496,7 @@ def generate_launch_description():
     ld.add_action(
         TimerAction(
             period=LaunchConfiguration("dummy_start_delay"),
+            condition=UnlessCondition(LaunchConfiguration("ulh_mujoco")),
             actions=[
                 Node(
                     package="humanoid_wb_mpc_ros2",
@@ -369,6 +520,7 @@ def generate_launch_description():
             parameters=[
                 {
                     "robot_description": Command(["xacro ", LaunchConfiguration("description_name")]),
+                    "use_sim_time": ParameterValue(LaunchConfiguration("use_sim_time"), value_type=bool),
                     "publish_frequency": 180.0,
                 }
             ],
@@ -383,6 +535,7 @@ def generate_launch_description():
                 {
                     "robot_description": Command(["xacro ", LaunchConfiguration("description_name")]),
                     "frame_prefix": "terminal_state/",
+                    "use_sim_time": ParameterValue(LaunchConfiguration("use_sim_time"), value_type=bool),
                     "publish_frequency": 180.0,
                 }
             ],
@@ -398,6 +551,7 @@ def generate_launch_description():
                 {
                     "robot_description": Command(["xacro ", LaunchConfiguration("description_name")]),
                     "frame_prefix": "terminal_target/",
+                    "use_sim_time": ParameterValue(LaunchConfiguration("use_sim_time"), value_type=bool),
                     "publish_frequency": 180.0,
                 }
             ],
@@ -410,6 +564,8 @@ def generate_launch_description():
             executable="rviz2",
             name="rviz2",
             output="screen",
+            condition=IfCondition(LaunchConfiguration("launch_rviz")),
+            parameters=[{"use_sim_time": ParameterValue(LaunchConfiguration("use_sim_time"), value_type=bool)}],
             arguments=["-d", LaunchConfiguration("rvizconfig")],
         )
     )

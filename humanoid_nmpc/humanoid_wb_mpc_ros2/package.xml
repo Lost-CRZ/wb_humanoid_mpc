@@ -19,6 +19,7 @@
   <depend>visualization_msgs</depend>
   <depend>geometry_msgs</depend>
   <depend>sensor_msgs</depend>
+  <depend>diagnostic_msgs</depend>
   <depend>ocs2_ros2_interfaces</depend>
   <depend>ocs2_ros2_msgs</depend>
   <depend>ocs2_core</depend>
@@ -32,6 +33,9 @@
   <depend>humanoid_common_mpc_ros2</depend>
   <depend>ocs2_pinocchio_interface</depend>
   <depend>mujoco_sim_interface</depend>
+  <depend>ulh_low_level_controller</depend>
+  <depend>wheel_g1_description</depend>
+  <depend>yaml-cpp</depend>
 
   <test_depend>ament_cmake_clang_format</test_depend>
   <test_depend>ament_cmake_clang_tidy</test_depend>

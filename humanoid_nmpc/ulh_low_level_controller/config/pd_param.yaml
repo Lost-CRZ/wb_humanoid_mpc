@@ -1,0 +1,203 @@
+low_level_controller:
+  # Left and right legs share one set of wheel_g1_2wd2ws_controller G1 PD gains by joint role.
+  upper_joints:
+    - joint_name: left_hip_pitch_joint
+      kp: 150.0
+      kd: 2.0
+      default: -0.1
+      effort_limit: 88.0
+    - joint_name: left_hip_roll_joint
+      kp: 20.0
+      kd: 0.0
+      default: 0.0
+      effort_limit: 88.0
+    - joint_name: left_hip_yaw_joint
+      kp: 80.0
+      kd: 2.0
+      default: 0.0
+      effort_limit: 88.0
+    - joint_name: left_knee_joint
+      kp: 200.0
+      kd: 4.0
+      default: 0.3
+      effort_limit: 139.0
+    - joint_name: left_ankle_pitch_joint
+      kp: 700.0
+      kd: 10.0
+      default: -0.2
+      effort_limit: 35.0
+    # Small stabilizing PD remains active; AnkleDynamicsQP adds roll-moment feed-forward.
+    - joint_name: left_ankle_roll_joint
+      kp: 600
+      kd: 10
+      default: 0.0
+      effort_limit: 35.0
+    - joint_name: right_hip_pitch_joint
+      kp: 150.0
+      kd: 2.0
+      default: -0.1
+      effort_limit: 88.0
+    - joint_name: right_hip_roll_joint
+      kp: 20.0
+      kd: 0.0
+      default: 0.0
+      effort_limit: 88.0
+    - joint_name: right_hip_yaw_joint
+      kp: 80.0
+      kd: 2.0
+      default: 0.0
+      effort_limit: 88.0
+    - joint_name: right_knee_joint
+      kp: 200.0
+      kd: 4.0
+      default: 0.3
+      effort_limit: 139.0
+    - joint_name: right_ankle_pitch_joint
+      kp: 700.0
+      kd: 10.0
+      default: -0.2
+      effort_limit: 35.0
+    # Small stabilizing PD remains active; AnkleDynamicsQP adds roll-moment feed-forward.
+    - joint_name: right_ankle_roll_joint
+      kp: 600
+      kd: 10
+      default: 0.0
+      effort_limit: 35.0
+
+    - joint_name: waist_yaw_joint
+      kp: 100.0
+      kd: 3.0
+      default: 0.0
+      effort_limit: 88.0
+    - joint_name: waist_roll_joint
+      kp: 100.0
+      kd: 3.0
+      default: 0.0
+      effort_limit: 35.0
+    - joint_name: waist_pitch_joint
+      kp: 300.0
+      kd: 3.0
+      default: 0.0
+      effort_limit: 35.0
+
+    # Left and right arms share one set of wheel_g1_2wd2ws_controller G1 PD gains by joint role.
+    - joint_name: left_shoulder_pitch_joint
+      kp: 40.0
+      kd: 1.0
+      default: 0.0
+      effort_limit: 25.0
+    - joint_name: left_shoulder_roll_joint
+      kp: 40.0
+      kd: 1.0
+      default: 0.0
+      effort_limit: 25.0
+    - joint_name: left_shoulder_yaw_joint
+      kp: 40.0
+      kd: 1.0
+      default: 0.0
+      effort_limit: 25.0
+    - joint_name: left_elbow_joint
+      kp: 40.0
+      kd: 1.0
+      default: 0.0
+      effort_limit: 25.0
+    - joint_name: left_wrist_roll_joint
+      kp: 5.0
+      kd: 0.1
+      default: 0.0
+      effort_limit: 25.0
+    - joint_name: left_wrist_pitch_joint
+      kp: 5.0
+      kd: 0.1
+      default: 0.0
+      effort_limit: 5.0
+    - joint_name: left_wrist_yaw_joint
+      kp: 5.0
+      kd: 0.1
+      default: 0.0
+      effort_limit: 5.0
+    - joint_name: right_shoulder_pitch_joint
+      kp: 40.0
+      kd: 1.0
+      default: 0.0
+      effort_limit: 25.0
+    - joint_name: right_shoulder_roll_joint
+      kp: 40.0
+      kd: 1.0
+      default: 0.0
+      effort_limit: 25.0
+    - joint_name: right_shoulder_yaw_joint
+      kp: 40.0
+      kd: 1.0
+      default: 0.0
+      effort_limit: 25.0
+    - joint_name: right_elbow_joint
+      kp: 40.0
+      kd: 1.0
+      default: 0.0
+      effort_limit: 25.0
+    - joint_name: right_wrist_roll_joint
+      kp: 5.0
+      kd: 0.1
+      default: 0.0
+      effort_limit: 25.0
+    - joint_name: right_wrist_pitch_joint
+      kp: 5.0
+      kd: 0.1
+      default: 0.0
+      effort_limit: 5.0
+    - joint_name: right_wrist_yaw_joint
+      kp: 5.0
+      kd: 0.1
+      default: 0.0
+      effort_limit: 5.0
+
+  # Present for config completeness. Runtime lower control comes from 2WD2WSQPController.
+  lower_steering_joints:
+    - joint_name: left_F_turn_joint
+      kp: 0.0
+      kd: 0.0
+      default: 0.0
+      effort_limit: 9.0
+    - joint_name: left_R_turn_joint
+      kp: 0.0
+      kd: 0.0
+      default: 0.0
+      effort_limit: 9.0
+    - joint_name: right_F_turn_joint
+      kp: 0.0
+      kd: 0.0
+      default: 0.0
+      effort_limit: 9.0
+    - joint_name: right_R_turn_joint
+      kp: 0.0
+      kd: 0.0
+      default: 0.0
+      effort_limit: 9.0
+
+  lower_drive_joints:
+    - joint_name: left_F_wheel_joint
+      kp: 0.0
+      kd: 0.0
+      default: 0.0
+      effort_limit: 9.0
+    - joint_name: left_R_wheel_joint
+      kp: 0.0
+      kd: 0.0
+      default: 0.0
+      effort_limit: 9.0
+    - joint_name: right_F_wheel_joint
+      kp: 0.0
+      kd: 0.0
+      default: 0.0
+      effort_limit: 9.0
+    - joint_name: right_R_wheel_joint
+      kp: 0.0
+      kd: 0.0
+      default: 0.0
+      effort_limit: 9.0
+
+  effort_limits:
+    upper: 88.0
+    lower_steering: 9.0
+    lower_drive: 9.0

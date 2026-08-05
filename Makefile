@@ -127,7 +127,9 @@ endef
 # Command Line Interface
 ############################################################
 .PHONY: build-all build-debug build-release build-relwithdebinfo build \
-        test-all test $(addprefix build-,$(PACKAGES)) $(addprefix test-,$(PACKAGES))
+        test-all test \
+        launch-wb-g1-full-ik-sliding-ulh-mujoco monitor-wb-g1-torque-margin \
+        $(addprefix build-,$(PACKAGES)) $(addprefix test-,$(PACKAGES))
 
 build-all:
 	$(call default-build-package,$(PACKAGES))
@@ -226,11 +228,23 @@ launch-wb-g1-full-ik-sliding-sqp:
 	source install/local_setup.bash && \
 	ros2 launch g1_wb_mpc full_ik_sliding_sqp.launch.py $(ARGS)
 
+launch-wb-g1-full-ik-sliding-ulh-mujoco:
+	cd ${build_dir} && \
+	source ${ros_source_file} && \
+	source install/local_setup.bash && \
+	ros2 launch g1_wb_mpc full_ik_sliding_sqp.launch.py ulh_mujoco:=true use_sim_time:=true $(ARGS)
+
 monitor-wb-g1-pico-cmd:
 	cd ${build_dir} && \
 	source ${ros_source_file} && \
 	source install/local_setup.bash && \
 	ros2 run humanoid_wb_mpc_ros2 pico_command_monitor_node --ros-args $(ARGS)
+
+monitor-wb-g1-torque-margin:
+	cd ${build_dir} && \
+	source ${ros_source_file} && \
+	source install/local_setup.bash && \
+	ros2 run ulh_low_level_controller ulh_torque_margin_monitor_node --ros-args $(ARGS)
 
 launch-wb-g1-ik-sim:
 	cd ${build_dir} && \

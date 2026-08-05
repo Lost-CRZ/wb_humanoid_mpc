@@ -1,0 +1,64 @@
+low_level_controller:
+  # MPC/MuJoCo gain table. Keep this separate from pd_param.yaml; that file is tuned
+  # for the standalone low-level controller and is too stiff for this integration.
+  # Replace these values with the previous nonlinear-MPC PD set when it is migrated.
+  upper_joints:
+    - {joint_name: left_hip_pitch_joint, kp: 200.0, kd: 2.0, default: -0.1, effort_limit: 88.0}
+    - {joint_name: left_hip_roll_joint, kp: 200.0, kd: 2.0, default: 0.0, effort_limit: 88.0}
+    - {joint_name: left_hip_yaw_joint, kp: 200.0, kd: 2.0, default: 0.0, effort_limit: 88.0}
+    - {joint_name: left_knee_joint, kp: 200.0, kd: 2.0, default: 0.3, effort_limit: 139.0}
+    - {joint_name: left_ankle_pitch_joint, kp: 200.0, kd: 2.0, default: -0.2, effort_limit: 35.0}
+    - {joint_name: left_ankle_roll_joint, kp: 200.0, kd: 2.0, default: 0.0, effort_limit: 35.0}
+    - {joint_name: right_hip_pitch_joint, kp: 200.0, kd: 2.0, default: -0.1, effort_limit: 88.0}
+    - {joint_name: right_hip_roll_joint, kp: 200.0, kd: 2.0, default: 0.0, effort_limit: 88.0}
+    - {joint_name: right_hip_yaw_joint, kp: 200.0, kd: 2.0, default: 0.0, effort_limit: 88.0}
+    - {joint_name: right_knee_joint, kp: 200.0, kd: 2.0, default: 0.3, effort_limit: 139.0}
+    - {joint_name: right_ankle_pitch_joint, kp: 200.0, kd: 2.0, default: -0.2, effort_limit: 35.0}
+    - {joint_name: right_ankle_roll_joint, kp: 200.0, kd: 2.0, default: 0.0, effort_limit: 35.0}
+    - {joint_name: waist_yaw_joint, kp: 200.0, kd: 2.0, default: 0.0, effort_limit: 88.0}
+    - {joint_name: waist_roll_joint, kp: 200.0, kd: 2.0, default: 0.0, effort_limit: 35.0}
+    - {joint_name: waist_pitch_joint, kp: 200.0, kd: 2.0, default: 0.0, effort_limit: 35.0}
+    - {joint_name: left_shoulder_pitch_joint, kp: 80.0, kd: 1.0, default: 0.0, effort_limit: 25.0}
+    - {joint_name: left_shoulder_roll_joint, kp: 80.0, kd: 1.0, default: 0.0, effort_limit: 25.0}
+    - {joint_name: left_shoulder_yaw_joint, kp: 80.0, kd: 1.0, default: 0.0, effort_limit: 25.0}
+    - {joint_name: left_elbow_joint, kp: 80.0, kd: 1.0, default: 0.0, effort_limit: 25.0}
+    - {joint_name: left_wrist_roll_joint, kp: 20.0, kd: 0.5, default: 0.0, effort_limit: 25.0}
+    - {joint_name: left_wrist_pitch_joint, kp: 20.0, kd: 0.5, default: 0.0, effort_limit: 5.0}
+    - {joint_name: left_wrist_yaw_joint, kp: 20.0, kd: 0.5, default: 0.0, effort_limit: 5.0}
+    - {joint_name: right_shoulder_pitch_joint, kp: 80.0, kd: 1.0, default: 0.0, effort_limit: 25.0}
+    - {joint_name: right_shoulder_roll_joint, kp: 80.0, kd: 1.0, default: 0.0, effort_limit: 25.0}
+    - {joint_name: right_shoulder_yaw_joint, kp: 80.0, kd: 1.0, default: 0.0, effort_limit: 25.0}
+    - {joint_name: right_elbow_joint, kp: 80.0, kd: 1.0, default: 0.0, effort_limit: 25.0}
+    - {joint_name: right_wrist_roll_joint, kp: 20.0, kd: 0.5, default: 0.0, effort_limit: 25.0}
+    - {joint_name: right_wrist_pitch_joint, kp: 20.0, kd: 0.5, default: 0.0, effort_limit: 5.0}
+    - {joint_name: right_wrist_yaw_joint, kp: 20.0, kd: 0.5, default: 0.0, effort_limit: 5.0}
+
+  # 2WD2WS joints are torque-only in the integrated loop. The QP core provides
+  # the full lower torque; MuJoCo PD is disabled for these joints.
+  lower_steering_joints:
+    - {joint_name: left_F_turn_joint, kp: 0.0, kd: 0.0, default: 0.0, effort_limit: 9.0}
+    - {joint_name: left_R_turn_joint, kp: 0.0, kd: 0.0, default: 0.0, effort_limit: 9.0}
+    - {joint_name: right_F_turn_joint, kp: 0.0, kd: 0.0, default: 0.0, effort_limit: 9.0}
+    - {joint_name: right_R_turn_joint, kp: 0.0, kd: 0.0, default: 0.0, effort_limit: 9.0}
+
+  lower_drive_joints:
+    - {joint_name: left_F_wheel_joint, kp: 0.0, kd: 0.0, default: 0.0, effort_limit: 9.0}
+    - {joint_name: left_R_wheel_joint, kp: 0.0, kd: 0.0, default: 0.0, effort_limit: 9.0}
+    - {joint_name: right_F_wheel_joint, kp: 0.0, kd: 0.0, default: 0.0, effort_limit: 9.0}
+    - {joint_name: right_R_wheel_joint, kp: 0.0, kd: 0.0, default: 0.0, effort_limit: 9.0}
+
+  effort_limits:
+    upper: 88.0
+    lower_steering: 9.0
+    lower_drive: 9.0
+
+torque_monitor:
+  enabled: true
+  publish_rate_hz: 500.0
+  qos_depth: 10
+  warning_ratio: 0.80
+  critical_ratio: 0.95
+  total_topic: /g1/ulh_mpc/torque_command_total
+  pd_topic: /g1/ulh_mpc/torque_command_pd
+  feedforward_topic: /g1/ulh_mpc/torque_command_ff
+  margin_topic: /g1/ulh_mpc/torque_margin

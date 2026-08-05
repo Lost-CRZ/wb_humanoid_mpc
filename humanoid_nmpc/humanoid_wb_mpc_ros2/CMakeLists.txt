@@ -18,6 +18,7 @@ find_package(kdl_parser REQUIRED)
 find_package(visualization_msgs REQUIRED)
 find_package(geometry_msgs REQUIRED)
 find_package(sensor_msgs REQUIRED)
+find_package(diagnostic_msgs REQUIRED)
 find_package(ocs2_ros2_interfaces REQUIRED)
 find_package(ocs2_ros2_msgs REQUIRED)
 find_package(ocs2_core REQUIRED)
@@ -31,6 +32,9 @@ find_package(full_ik_solver REQUIRED)
 find_package(ocs2_pinocchio_interface REQUIRED)
 find_package(humanoid_common_mpc_ros2 REQUIRED)
 find_package(mujoco_sim_interface REQUIRED)
+find_package(ulh_low_level_controller REQUIRED)
+find_package(wheel_g1_description REQUIRED)
+find_package(yaml-cpp REQUIRED)
 
 
 find_package(Boost REQUIRED COMPONENTS
@@ -77,6 +81,7 @@ set(dependencies
   visualization_msgs
   geometry_msgs
   sensor_msgs
+  diagnostic_msgs
   ocs2_ros2_interfaces
   ocs2_ros2_msgs
   ocs2_core
@@ -90,6 +95,8 @@ set(dependencies
   ocs2_pinocchio_interface
   humanoid_common_mpc_ros2
   mujoco_sim_interface
+  ulh_low_level_controller
+  wheel_g1_description
 )
 
 link_directories(
@@ -137,6 +144,10 @@ ament_target_dependencies(humanoid_wb_mpc_full_ik_sliding_sqp_node
 )
 target_link_libraries(humanoid_wb_mpc_full_ik_sliding_sqp_node
   full_ik_solver::full_ik_solver_core
+  ulh_low_level_controller::mujoco_simulator
+  ulh_low_level_controller::two_wd_two_ws_controller
+  ulh_low_level_controller::visualizer_thread
+  yaml-cpp::yaml-cpp
 )
 target_compile_options(humanoid_wb_mpc_full_ik_sliding_sqp_node PUBLIC ${FLAGS})
 

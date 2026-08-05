@@ -1,0 +1,59 @@
+# Physical model information shared by the CoM coordinator, lower wheel
+# controller, MuJoCo bridge, and visualizer. Controller gains and
+# optimization weights intentionally remain in controller.yaml.
+#
+# Geometry and WD/WS limits are taken from:
+#   wheel_g1_description/urdf/ulh01_unit.xacro
+# The free G1 point-payload mass, CoM, and retained inertia are taken from the neutral
+# g1_29dof URDF aggregate used by two_wheel_feet_payload.urdf.xacro.
+/**:
+  ros__parameters:
+    gravity: 9.81
+    command_timeout: 0.5
+
+    # Supported free G1 point payload. Its dynamics belong to the CoM QP.
+    g1_payload_mass: 31.30114202
+    g1_payload_com_base: [0.0219533072, 0.0000809650, -0.0705909698]
+    # Payload inertia about g1_payload_com_base, row-major, in base axes.
+    g1_payload_inertia_base: [3.88700984, -0.0000356073, -0.0087462777,
+                              -0.0000356073, 3.61339791, -0.0006973960,
+                              -0.0087462777, -0.0006973960, 0.465473260]
+
+    # Each lower controller owns one ULH01 module's dynamics and self-weight.
+    wheel_foot_mass: 4.396768
+    robot_mass: 4.396768
+
+    # Complete simulation assembly values remain available for diagnostics and
+    # the coordinator-disabled quasi-static fallback only.
+    system_mass: 40.09467802
+    nominal_com_base: [0.02568406, 0.00050320, -0.22104790]
+    load_application_point_base: [0.0219533072, 0.0000809650, -0.0705909698]
+    # Nominal whole-assembly inertia about its CoM, row-major, in base axes.
+    system_inertia_base: [7.26464525, -0.0002741911, 0.0714525277,
+                          -0.0002741911, 7.13918028, 0.0090147060,
+                          0.0714525277, 0.0090147060, 0.869401935]
+
+    # Nominal ULH01 origins used only for soft relative-position references.
+    left_foot_origin_base: [0.038997674, 0.118506455, -0.716263752]
+    right_foot_origin_base: [0.038997674, -0.118506455, -0.716263752]
+    initial_pelvis_height: 0.851261152
+
+    # ULH01 wheel geometry from ulh01_unit.xacro.
+    wheel_radius: 0.0524974
+    front_wheel_x: 0.18492
+    rear_wheel_x: -0.18508
+    wheel_center_z: -0.0815
+    steering_axis_offset: 0.00925
+    contact_patch_radius: 0.025
+    # F/R_turn_link Izz shifted from its CoM to the steering joint axis.
+    steering_inertia_z: 0.00040726
+    drive_inertia_z: 0.000613
+    drive_inertia_y: 0.000865
+
+    # Rated WD and WS hardware limits represented in the wheel_G1 URDF.
+    max_drive_torque: 9.0
+    max_drive_velocity: 3.769911184308
+    max_steering_torque: 9.0
+    max_steering_velocity: 11.519173063163
+
+    friction_mu: 1.2

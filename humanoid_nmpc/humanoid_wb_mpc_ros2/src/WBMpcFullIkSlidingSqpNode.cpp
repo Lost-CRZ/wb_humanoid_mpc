@@ -1,17 +1,31 @@
+#include <algorithm>
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <cmath>
+#include <filesystem>
+#include <iomanip>
+#include <limits>
 #include <memory>
 #include <mutex>
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <unordered_map>
 #include <utility>
 #include <vector>
 
 #include <Eigen/Geometry>
+#include <ament_index_cpp/get_package_share_directory.hpp>
+#include <diagnostic_msgs/msg/diagnostic_array.hpp>
+#include <diagnostic_msgs/msg/key_value.hpp>
 #include <geometry_msgs/msg/transform_stamped.hpp>
+#include <ocs2_mpc/MPC_MRT_Interface.h>
+#include <ocs2_robotic_tools/common/RotationDerivativesTransforms.h>
+#include <pinocchio/algorithm/frames.hpp>
+#include <pinocchio/algorithm/jacobian.hpp>
+#include <pinocchio/algorithm/kinematics.hpp>
 #include <rclcpp/rclcpp.hpp>
 #include <sensor_msgs/msg/joint_state.hpp>
 #include <sensor_msgs/msg/joy.hpp>
@@ -19,18 +33,27 @@
 #include <tf2_ros/buffer.h>
 #include <tf2_ros/transform_listener.h>
 #include <visualization_msgs/msg/marker_array.hpp>
+#include <yaml-cpp/yaml.h>
 
 #include <ocs2_ros2_interfaces/mpc/MPC_ROS_Interface.h>
 #include <ocs2_sqp/SqpMpc.h>
 
+#include <humanoid_common_mpc/gait/MotionPhaseDefinition.h>
+#include <humanoid_common_mpc/pinocchio_model/DynamicsHelperFunctions.h>
 #include <full_ik_solver/config/full_ik_config_loader.hpp>
 #include <full_ik_solver/input/pico_button_receiver.hpp>
 #include <humanoid_common_mpc/common/Types.h>
 #include <humanoid_common_mpc/gait/GaitSchedule.h>
 #include <humanoid_common_mpc/swing_foot_planner/SwingTrajectoryPlanner.h>
 #include <humanoid_wb_mpc/WBMpcSlidingContactInterface.h>
+#include <humanoid_wb_mpc/dynamics/DynamicsHelperFunctions.h>
 #include <ik_wb_mpc/BufferedIkWbMpcReferenceManager.h>
 #include <ik_wb_mpc/FullIkBufferedReference.h>
+
+#include "2wd_2ws_controller/2WD2WSController.h"
+#include "interface/robotBackEndInterface.h"
+#include "mujoco_simulator/mujoco_simulator.h"
+#include "visualizer/visualizer_thread.h"
 
 using namespace ocs2;
 using namespace ocs2::humanoid;
@@ -138,6 +161,201 @@ struct PicoTargetSnapshot {
   full_ik_solver::OptionalPoseSet handForIk;
   full_ik_solver::OptionalPoseSet elbowForIk;
 };
+
+std::string packageShareFile(const std::string& packageName, const std::vector<std::string>& relativeParts) {
+  std::filesystem::path path(ament_index_cpp::get_package_share_directory(packageName));
+  for (const std::string& part : relativeParts) {
+    path /= part;
+  }
+  return path.string();
+}
+
+std::chrono::nanoseconds periodFromRate(double rateHz, const std::string& label) {
+  if (!std::isfinite(rateHz) || rateHz <= 0.0) {
+    throw std::runtime_error(label + " must be positive and finite");
+  }
+  const auto period = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::duration<double>(1.0 / rateHz));
+  if (period.count() <= 0) {
+    throw std::runtime_error(label + " period is below clock resolution");
+  }
+  return period;
+}
+
+double readRequiredDouble(const YAML::Node& node, const std::string& key) {
+  if (!node[key]) {
+    throw std::runtime_error("Missing required config key: " + key);
+  }
+  return node[key].as<double>();
+}
+
+double readOptionalDouble(const YAML::Node& node, const std::string& key, double fallback) {
+  return node && node[key] ? node[key].as<double>() : fallback;
+}
+
+bool readOptionalBool(const YAML::Node& node, const std::string& key, bool fallback) {
+  return node && node[key] ? node[key].as<bool>() : fallback;
+}
+
+std::string readRequiredString(const YAML::Node& node, const std::string& key) {
+  if (!node[key]) {
+    throw std::runtime_error("Missing required config key: " + key);
+  }
+  return node[key].as<std::string>();
+}
+
+struct JointCommandGain {
+  double kp = 0.0;
+  double kd = 0.0;
+  double defaultPosition = 0.0;
+  double effortLimit = std::numeric_limits<double>::infinity();
+};
+
+struct TorqueMarginMonitorConfig {
+  bool enabled = true;
+  double publishRateHz = 500.0;
+  std::size_t qosDepth = 10;
+  double warningRatio = 0.80;
+  double criticalRatio = 0.95;
+  std::string totalTopic = "/g1/ulh_mpc/torque_command_total";
+  std::string pdTopic = "/g1/ulh_mpc/torque_command_pd";
+  std::string feedforwardTopic = "/g1/ulh_mpc/torque_command_ff";
+  std::string marginTopic = "/g1/ulh_mpc/torque_margin";
+};
+
+struct IntegratedPdConfig {
+  std::unordered_map<std::string, JointCommandGain> gainsByJoint;
+  TorqueMarginMonitorConfig monitor;
+};
+
+void appendPdGroup(const YAML::Node& controllerNode, const std::string& groupKey, IntegratedPdConfig& config) {
+  const YAML::Node group = controllerNode[groupKey];
+  if (!group) {
+    return;
+  }
+  if (!group.IsSequence()) {
+    throw std::runtime_error("PD config group must be a sequence: " + groupKey);
+  }
+
+  for (const YAML::Node& entry : group) {
+    const std::string jointName = readRequiredString(entry, "joint_name");
+    JointCommandGain gain;
+    gain.kp = readRequiredDouble(entry, "kp");
+    gain.kd = readRequiredDouble(entry, "kd");
+    gain.defaultPosition = readRequiredDouble(entry, "default");
+    gain.effortLimit = readOptionalDouble(entry, "effort_limit", gain.effortLimit);
+    if (!std::isfinite(gain.kp) || !std::isfinite(gain.kd) || !std::isfinite(gain.defaultPosition) ||
+        gain.kp < 0.0 || gain.kd < 0.0 || std::isnan(gain.effortLimit) || gain.effortLimit <= 0.0) {
+      throw std::runtime_error("Invalid PD gain for joint: " + jointName);
+    }
+    if (!config.gainsByJoint.emplace(jointName, gain).second) {
+      throw std::runtime_error("Duplicate joint in PD config: " + jointName);
+    }
+  }
+}
+
+IntegratedPdConfig loadIntegratedPdConfig(const std::string& configPath) {
+  const YAML::Node root = YAML::LoadFile(configPath);
+  const YAML::Node controllerNode = root["low_level_controller"];
+  if (!controllerNode) {
+    throw std::runtime_error("PD config must contain low_level_controller root");
+  }
+
+  IntegratedPdConfig config;
+  appendPdGroup(controllerNode, "upper_joints", config);
+  appendPdGroup(controllerNode, "lower_steering_joints", config);
+  appendPdGroup(controllerNode, "lower_drive_joints", config);
+
+  const YAML::Node monitorNode = root["torque_monitor"];
+  config.monitor.enabled = readOptionalBool(monitorNode, "enabled", config.monitor.enabled);
+  config.monitor.publishRateHz = readOptionalDouble(monitorNode, "publish_rate_hz", config.monitor.publishRateHz);
+  config.monitor.qosDepth = static_cast<std::size_t>(readOptionalDouble(monitorNode, "qos_depth", static_cast<double>(config.monitor.qosDepth)));
+  config.monitor.warningRatio = readOptionalDouble(monitorNode, "warning_ratio", config.monitor.warningRatio);
+  config.monitor.criticalRatio = readOptionalDouble(monitorNode, "critical_ratio", config.monitor.criticalRatio);
+  if (monitorNode["total_topic"]) {
+    config.monitor.totalTopic = monitorNode["total_topic"].as<std::string>();
+  }
+  if (monitorNode["pd_topic"]) {
+    config.monitor.pdTopic = monitorNode["pd_topic"].as<std::string>();
+  }
+  if (monitorNode["feedforward_topic"]) {
+    config.monitor.feedforwardTopic = monitorNode["feedforward_topic"].as<std::string>();
+  }
+  if (monitorNode["margin_topic"]) {
+    config.monitor.marginTopic = monitorNode["margin_topic"].as<std::string>();
+  }
+  if (config.monitor.enabled &&
+      (!std::isfinite(config.monitor.publishRateHz) || config.monitor.publishRateHz <= 0.0 || config.monitor.qosDepth == 0U ||
+       !std::isfinite(config.monitor.warningRatio) || !std::isfinite(config.monitor.criticalRatio) ||
+       config.monitor.warningRatio < 0.0 || config.monitor.criticalRatio <= config.monitor.warningRatio ||
+       config.monitor.totalTopic.empty() || config.monitor.pdTopic.empty() || config.monitor.feedforwardTopic.empty() ||
+       config.monitor.marginTopic.empty())) {
+    throw std::runtime_error("torque_monitor config contains an invalid value");
+  }
+  return config;
+}
+
+struct LoadedUlhQpConfig {
+  ulh_low_level_controller::TwoWDTwoWSControllerConfig controllerConfig;
+  double commandTimeout = 0.5;
+  double gravity = 9.81;
+  double wheelFootMass = 0.0;
+};
+
+void loadUlhModelInfo(const std::string& modelInfoPath, LoadedUlhQpConfig& loadedConfig) {
+  const YAML::Node root = YAML::LoadFile(modelInfoPath);
+  const YAML::Node params = root["/**"] ? root["/**"]["ros__parameters"] : YAML::Node();
+  if (!params) {
+    throw std::runtime_error("Model info config must contain /**/ros__parameters root");
+  }
+
+  auto& qp = loadedConfig.controllerConfig.qp;
+  loadedConfig.gravity = readRequiredDouble(params, "gravity");
+  loadedConfig.commandTimeout = readRequiredDouble(params, "command_timeout");
+  loadedConfig.wheelFootMass = readRequiredDouble(params, "wheel_foot_mass");
+  qp.wheel_radius = readOptionalDouble(params, "wheel_radius", qp.wheel_radius);
+  qp.front_wheel_x = readOptionalDouble(params, "front_wheel_x", qp.front_wheel_x);
+  qp.rear_wheel_x = readOptionalDouble(params, "rear_wheel_x", qp.rear_wheel_x);
+  qp.max_drive_velocity = readOptionalDouble(params, "max_drive_velocity", qp.max_drive_velocity);
+  qp.max_drive_torque = readOptionalDouble(params, "max_drive_torque", qp.max_drive_torque);
+  qp.max_steering_velocity = readOptionalDouble(params, "max_steering_velocity", qp.max_steering_velocity);
+  qp.max_steering_torque = readOptionalDouble(params, "max_steering_torque", qp.max_steering_torque);
+  qp.steering_inertia_z = readOptionalDouble(params, "steering_inertia_z", qp.steering_inertia_z);
+  qp.drive_inertia_z = readOptionalDouble(params, "drive_inertia_z", qp.drive_inertia_z);
+  qp.drive_inertia_y = readOptionalDouble(params, "drive_inertia_y", qp.drive_inertia_y);
+  qp.contact_patch_radius = readOptionalDouble(params, "contact_patch_radius", qp.contact_patch_radius);
+  qp.friction_mu = readOptionalDouble(params, "friction_mu", qp.friction_mu);
+}
+
+LoadedUlhQpConfig loadUlhQpConfig(const std::string& controllerPath, const std::string& modelInfoPath) {
+  LoadedUlhQpConfig loadedConfig;
+  loadUlhModelInfo(modelInfoPath, loadedConfig);
+
+  const YAML::Node root = YAML::LoadFile(controllerPath);
+  const YAML::Node controllerNode =
+      root["2WD2WSQPController"] ? root["2WD2WSQPController"] : root["velocity_controller"]["ros__parameters"];
+  if (!controllerNode) {
+    throw std::runtime_error("QP config must contain 2WD2WSQPController or velocity_controller/ros__parameters root");
+  }
+
+  auto& qp = loadedConfig.controllerConfig.qp;
+  qp.minimum_steering_speed = readOptionalDouble(controllerNode, "minimum_steering_speed", qp.minimum_steering_speed);
+  qp.max_drive_acceleration = readOptionalDouble(controllerNode, "max_drive_acceleration", qp.max_drive_acceleration);
+  qp.qp_dt = readOptionalDouble(controllerNode, "qp_dt", qp.qp_dt);
+  qp.friction_velocity_deadband = readOptionalDouble(controllerNode, "friction_velocity_deadband", qp.friction_velocity_deadband);
+  qp.qp_steering_angle_weight = readOptionalDouble(controllerNode, "qp_steering_angle_weight", qp.qp_steering_angle_weight);
+  qp.qp_drive_velocity_weight = readOptionalDouble(controllerNode, "qp_drive_velocity_weight", qp.qp_drive_velocity_weight);
+  qp.qp_steering_torque_weight = readOptionalDouble(controllerNode, "qp_steering_torque_weight", qp.qp_steering_torque_weight);
+  qp.qp_drive_torque_weight = readOptionalDouble(controllerNode, "qp_drive_torque_weight", qp.qp_drive_torque_weight);
+
+  auto& pd = loadedConfig.controllerConfig.pd;
+  pd.steering = ulh_low_level_controller::PDJointConfig{
+      "lower_steering", readOptionalDouble(controllerNode, "steering_feedback_kp", 0.0),
+      readOptionalDouble(controllerNode, "steering_feedback_kd", 0.0), 0.0, qp.max_steering_torque};
+  pd.drive = ulh_low_level_controller::PDJointConfig{
+      "lower_drive", readOptionalDouble(controllerNode, "drive_feedback_kp", 0.0), 0.0, 0.0, qp.max_drive_torque};
+
+  return loadedConfig;
+}
 
 }  // namespace
 
@@ -647,6 +865,593 @@ class FullIkMpcRosInputBridge final {
   rclcpp::TimerBase::SharedPtr timer_;
 };
 
+// UlhIntegratedMpcMujocoLoop owns the shared-memory runtime path:
+// MuJoCo state snapshot -> MPC/MRT observation -> G1 inverse dynamics + 2WD2WS QP
+// -> one complete backend JointCmd. MuJoCo time is authoritative; wall time only schedules loops.
+class UlhIntegratedMpcMujocoLoop final {
+ public:
+  struct Config {
+    std::string modelPath;
+    std::string pdConfigPath;
+    std::string monitorConfigPath;
+    std::string qpConfigPath;
+    std::string modelInfoPath;
+    double physicsRateHz = 2000.0;
+    double controlRateHz = 500.0;
+    double mpcRateHz = 50.0;
+    double visualizerRateHz = 150.0;
+    double runtimeRateScale = 1.0;
+    double policyLookahead = 0.005;
+    std::string jointStatesTopic = "joint_states";
+    std::string worldFrame = "world";
+    std::string baseFrame = "pelvis";
+    std::string leftContactFrame = "foot_l_contact";
+    std::string rightContactFrame = "foot_r_contact";
+  };
+
+  UlhIntegratedMpcMujocoLoop(rclcpp::Node::SharedPtr node,
+                             Config config,
+                             WBMpcSlidingContactInterface& interface,
+                             SqpMpc& mpc)
+      : node_(std::move(node)),
+        config_(std::move(config)),
+        interface_(interface),
+        mpcMrtInterface_(mpc),
+        mpcRobotModel_(interface_.modelSettings()),
+        pdConfig_(loadIntegratedPdConfig(config_.pdConfigPath)),
+        qpConfig_(loadUlhQpConfig(config_.qpConfigPath, config_.modelInfoPath)),
+        leftWheelController_(qpConfig_.controllerConfig),
+        rightWheelController_(qpConfig_.controllerConfig),
+        nominalNormalForcePerWheel_(0.5 * qpConfig_.wheelFootMass * qpConfig_.gravity),
+        backend_(std::make_unique<ulh_low_level_controller::MujocoSimulatorThread>(
+            config_.modelPath, config_.pdConfigPath, config_.monitorConfigPath, node_, config_.physicsRateHz,
+            config_.controlRateHz, config_.runtimeRateScale)) {
+    initializeJointMaps();
+    initializeTorquePublishers();
+    visualizer_ = std::make_unique<ulh_low_level_controller::VisualizerThread>(
+        *backend_, node_, config_.visualizerRateHz, config_.jointStatesTopic, config_.worldFrame, config_.baseFrame);
+  }
+
+  ~UlhIntegratedMpcMujocoLoop() {
+    stop();
+  }
+
+  UlhIntegratedMpcMujocoLoop(const UlhIntegratedMpcMujocoLoop&) = delete;
+  UlhIntegratedMpcMujocoLoop& operator=(const UlhIntegratedMpcMujocoLoop&) = delete;
+
+  void run() {
+    backend_->start();
+    waitForInitialBackendState();
+    visualizer_->start();
+
+    ulh_low_level_controller::JointStates jointStates;
+    ulh_low_level_controller::BaseState baseState;
+    if (!backend_->getRobotStates(jointStates, baseState)) {
+      throw std::runtime_error("MuJoCo backend did not provide an initial state");
+    }
+    currentObservation_ = makeObservation(jointStates, baseState);
+    mpcMrtInterface_.setCurrentObservation(currentObservation_);
+
+    stopRequested_.store(false);
+    solverWorker_ = std::jthread(&UlhIntegratedMpcMujocoLoop::solverLoop, this);
+    controlWorker_ = std::jthread(&UlhIntegratedMpcMujocoLoop::controlLoop, this);
+
+    RCLCPP_INFO(node_->get_logger(),
+                "ULH integrated MPC/MuJoCo runtime started: mujoco=%.1fHz control=%.1fHz mpc=%.1fHz visualizer=%.1fHz "
+                "joint_states='%s' base_tf='%s->%s'",
+                config_.physicsRateHz, config_.controlRateHz, config_.mpcRateHz, config_.visualizerRateHz,
+                config_.jointStatesTopic.c_str(), config_.worldFrame.c_str(), config_.baseFrame.c_str());
+  }
+
+  void stop() {
+    stopRequested_.store(true);
+    if (controlWorker_.joinable()) {
+      controlWorker_.join();
+    }
+    if (solverWorker_.joinable()) {
+      solverWorker_.join();
+    }
+    if (visualizer_) {
+      visualizer_->stop();
+    }
+    if (backend_) {
+      backend_->stop();
+    }
+  }
+
+  void rethrowWorkerException() const {
+    backend_->rethrowWorkerException();
+    if (visualizer_) {
+      visualizer_->rethrowWorkerException();
+    }
+    std::lock_guard<std::mutex> lock(workerExceptionMutex_);
+    if (workerException_ != nullptr) {
+      std::rethrow_exception(workerException_);
+    }
+  }
+
+ private:
+  struct PolicySample {
+    vector_t state;
+    vector_t input;
+    bool fromPolicy = false;
+  };
+
+  struct TorqueComponents {
+    std::vector<std::string> jointNames;
+    std::vector<double> total;
+    std::vector<double> pd;
+    std::vector<double> feedforward;
+  };
+
+  void initializeJointMaps() {
+    backendJointNames_ = backend_->getJointNames();
+    backendJointIndexByName_.reserve(backendJointNames_.size());
+    for (std::size_t i = 0; i < backendJointNames_.size(); ++i) {
+      backendJointIndexByName_[backendJointNames_[i]] = i;
+    }
+    for (const std::string& jointName : interface_.modelSettings().mpcModelJointNames) {
+      if (backendJointIndexByName_.find(jointName) == backendJointIndexByName_.end()) {
+        throw std::runtime_error("MPC joint is absent from MuJoCo backend: " + jointName);
+      }
+    }
+    for (const std::string& jointName : backendJointNames_) {
+      if (pdConfig_.gainsByJoint.find(jointName) == pdConfig_.gainsByJoint.end()) {
+        RCLCPP_WARN(node_->get_logger(), "No PD/limit entry for '%s' in %s; using zero gains and unlimited monitor margin",
+                    jointName.c_str(), config_.pdConfigPath.c_str());
+      }
+    }
+  }
+
+  void initializeTorquePublishers() {
+    if (!pdConfig_.monitor.enabled) {
+      return;
+    }
+    const rclcpp::QoS qos(rclcpp::KeepLast(pdConfig_.monitor.qosDepth));
+    torqueTotalPublisher_ = node_->create_publisher<sensor_msgs::msg::JointState>(pdConfig_.monitor.totalTopic, qos);
+    torquePdPublisher_ = node_->create_publisher<sensor_msgs::msg::JointState>(pdConfig_.monitor.pdTopic, qos);
+    torqueFeedforwardPublisher_ = node_->create_publisher<sensor_msgs::msg::JointState>(pdConfig_.monitor.feedforwardTopic, qos);
+    torqueMarginPublisher_ = node_->create_publisher<diagnostic_msgs::msg::DiagnosticArray>(pdConfig_.monitor.marginTopic, qos);
+  }
+
+  void waitForInitialBackendState() const {
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+    ulh_low_level_controller::JointStates jointStates;
+    ulh_low_level_controller::BaseState baseState;
+    while (rclcpp::ok() && std::chrono::steady_clock::now() < deadline) {
+      if (backend_->getRobotStates(jointStates, baseState)) {
+        return;
+      }
+      std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    throw std::runtime_error("Timed out waiting for initial MuJoCo backend state");
+  }
+
+  SystemObservation makeObservation(const ulh_low_level_controller::JointStates& jointStates,
+                                    const ulh_low_level_controller::BaseState& baseState) {
+    SystemObservation observation;
+    observation.time = jointStates.observation_timestamp;
+    observation.state = vector_t::Zero(mpcRobotModel_.getStateDim());
+    observation.input = vector_t::Zero(mpcRobotModel_.getInputDim());
+
+    mpcRobotModel_.setBasePosition(
+        observation.state, vector3_t(baseState.position[0], baseState.position[1], baseState.position[2]));
+    Eigen::Quaterniond baseOrientation(baseState.orientation[0], baseState.orientation[1], baseState.orientation[2], baseState.orientation[3]);
+    if (baseOrientation.norm() < 1.0e-9) {
+      baseOrientation = Eigen::Quaterniond::Identity();
+    }
+    mpcRobotModel_.setBaseOrientationEulerZYX(observation.state, quaternionToEulerZYX(baseOrientation.normalized()));
+    mpcRobotModel_.setBaseLinearVelocity(
+        observation.state, vector3_t(baseState.linear_velocity[0], baseState.linear_velocity[1], baseState.linear_velocity[2]));
+    mpcRobotModel_.setBaseOrientationEulerZYXDerivatives(
+        observation.state,
+        getEulerAnglesZyxDerivativesFromLocalAngularVelocity<scalar_t>(
+            mpcRobotModel_.getBaseOrientationEulerZYX(observation.state),
+            vector3_t(baseState.angular_velocity[0], baseState.angular_velocity[1], baseState.angular_velocity[2])));
+
+    const std::unordered_map<std::string, std::size_t> stateIndexByName = makeStateIndexMap(jointStates);
+    vector_t jointPositions = vector_t::Zero(interface_.modelSettings().mpc_joint_dim);
+    vector_t jointVelocities = vector_t::Zero(interface_.modelSettings().mpc_joint_dim);
+    for (std::size_t i = 0; i < interface_.modelSettings().mpcModelJointNames.size(); ++i) {
+      const std::string& jointName = interface_.modelSettings().mpcModelJointNames[i];
+      const auto jointIt = stateIndexByName.find(jointName);
+      if (jointIt == stateIndexByName.end()) {
+        throw std::runtime_error("Backend state is missing MPC joint: " + jointName);
+      }
+      const std::size_t backendIndex = jointIt->second;
+      if (backendIndex < jointStates.joint_position.size()) {
+        jointPositions(static_cast<Eigen::Index>(i)) = jointStates.joint_position[backendIndex];
+      }
+      if (backendIndex < jointStates.joint_velocity.size()) {
+        jointVelocities(static_cast<Eigen::Index>(i)) = jointStates.joint_velocity[backendIndex];
+      }
+    }
+    mpcRobotModel_.setJointAngles(observation.state, jointPositions);
+    mpcRobotModel_.setJointVelocities(observation.state, observation.input, jointVelocities);
+
+    contact_flag_t contactFlags;
+    contactFlags.fill(true);
+    observation.mode = stanceLeg2ModeNumber(contactFlags);
+    return observation;
+  }
+
+  std::unordered_map<std::string, std::size_t> makeStateIndexMap(const ulh_low_level_controller::JointStates& jointStates) const {
+    std::unordered_map<std::string, std::size_t> indexByName;
+    indexByName.reserve(jointStates.joint_names.size());
+    for (std::size_t i = 0; i < jointStates.joint_names.size(); ++i) {
+      indexByName[jointStates.joint_names[i]] = i;
+    }
+    return indexByName;
+  }
+
+  PolicySample samplePolicy() {
+    PolicySample sample;
+    if (mpcMrtInterface_.initialPolicyReceived()) {
+      size_t policyMode = 0;
+      mpcMrtInterface_.evaluatePolicy(currentObservation_.time + config_.policyLookahead, currentObservation_.state, sample.state, sample.input,
+                                      policyMode);
+      sample.fromPolicy = true;
+      return sample;
+    }
+
+    sample.state = currentObservation_.state;
+    sample.input = weightCompensatingInput(interface_.getPinocchioInterface(), {true, true}, mpcRobotModel_);
+    sample.fromPolicy = false;
+    return sample;
+  }
+
+  void solverLoop() {
+    try {
+      mpcMrtInterface_.resetMpcNode(currentObservationToResetTrajectory(currentObservation_));
+      const std::chrono::nanoseconds period = periodFromRate(config_.mpcRateHz, "mpc_rate_hz");
+      auto nextWakeup = std::chrono::steady_clock::now();
+      while (rclcpp::ok() && !stopRequested_.load()) {
+        mpcMrtInterface_.advanceMpc();
+        if (!mpcMrtInterface_.updatePolicy()) {
+          throw std::runtime_error("MPC failed to update policy");
+        }
+        nextWakeup += period;
+        std::this_thread::sleep_until(nextWakeup);
+      }
+    } catch (...) {
+      recordWorkerException();
+    }
+  }
+
+  void controlLoop() {
+    try {
+      const std::chrono::nanoseconds period = periodFromRate(config_.controlRateHz, "control_rate_hz");
+      auto nextWakeup = std::chrono::steady_clock::now();
+      double lastControlTime = std::numeric_limits<double>::quiet_NaN();
+      while (rclcpp::ok() && !stopRequested_.load()) {
+        ulh_low_level_controller::JointStates jointStates;
+        ulh_low_level_controller::BaseState baseState;
+        if (backend_->getRobotStates(jointStates, baseState)) {
+          currentObservation_ = makeObservation(jointStates, baseState);
+          mpcMrtInterface_.setCurrentObservation(currentObservation_);
+
+          const double dt = std::isfinite(lastControlTime) ? std::clamp(currentObservation_.time - lastControlTime, 1.0e-4, 0.05) :
+                                                             1.0 / config_.controlRateHz;
+          lastControlTime = currentObservation_.time;
+          const PolicySample policy = samplePolicy();
+          const TorqueComponents components = composeCommand(jointStates, policy, dt);
+          publishCommand(components, currentObservation_.time);
+        }
+
+        backend_->rethrowWorkerException();
+        nextWakeup += period;
+        std::this_thread::sleep_until(nextWakeup);
+      }
+    } catch (...) {
+      recordWorkerException();
+    }
+  }
+
+  TorqueComponents composeCommand(const ulh_low_level_controller::JointStates& jointStates, const PolicySample& policy, double dt) {
+    TorqueComponents components;
+    components.jointNames = backendJointNames_;
+    components.total.assign(backendJointNames_.size(), 0.0);
+    components.pd.assign(backendJointNames_.size(), 0.0);
+    components.feedforward.assign(backendJointNames_.size(), 0.0);
+
+    ulh_low_level_controller::JointCmd command = backend_->getDefaultJointCmd();
+    command.joint_names = backendJointNames_;
+    if (command.joint_position.size() != backendJointNames_.size()) {
+      command.joint_position.assign(backendJointNames_.size(), 0.0);
+    }
+    if (command.joint_velocity.size() != backendJointNames_.size()) {
+      command.joint_velocity.assign(backendJointNames_.size(), 0.0);
+    }
+    command.joint_torque.assign(backendJointNames_.size(), 0.0);
+
+    const std::unordered_map<std::string, std::size_t> stateIndexByName = makeStateIndexMap(jointStates);
+    const vector_t qDesired = mpcRobotModel_.getJointAngles(policy.state);
+    const vector_t dqDesired = mpcRobotModel_.getJointVelocities(policy.state, policy.input);
+    vector_t tauFeedforward = computeJointTorques<scalar_t>(policy.state, policy.input, interface_.getPinocchioInterface(), mpcRobotModel_);
+
+    for (std::size_t i = 0; i < interface_.modelSettings().mpcModelJointNames.size(); ++i) {
+      const std::string& jointName = interface_.modelSettings().mpcModelJointNames[i];
+      const std::size_t backendIndex = backendJointIndexByName_.at(jointName);
+      command.joint_position[backendIndex] = qDesired(static_cast<Eigen::Index>(i));
+      command.joint_velocity[backendIndex] = dqDesired(static_cast<Eigen::Index>(i));
+      command.joint_torque[backendIndex] = tauFeedforward(static_cast<Eigen::Index>(i));
+      components.feedforward[backendIndex] = command.joint_torque[backendIndex];
+
+      const auto gainIt = pdConfig_.gainsByJoint.find(jointName);
+      if (gainIt != pdConfig_.gainsByJoint.end()) {
+        components.pd[backendIndex] = computePdTorque(gainIt->second, jointStates, stateIndexByName, jointName,
+                                                      command.joint_position[backendIndex], command.joint_velocity[backendIndex]);
+      }
+    }
+
+    for (const std::string& jointName : interface_.modelSettings().fixedJointNames) {
+      const auto backendIt = backendJointIndexByName_.find(jointName);
+      if (backendIt == backendJointIndexByName_.end()) {
+        continue;
+      }
+      const std::size_t backendIndex = backendIt->second;
+      const auto gainIt = pdConfig_.gainsByJoint.find(jointName);
+      if (gainIt == pdConfig_.gainsByJoint.end()) {
+        continue;
+      }
+      command.joint_position[backendIndex] = gainIt->second.defaultPosition;
+      command.joint_velocity[backendIndex] = 0.0;
+      components.pd[backendIndex] = computePdTorque(gainIt->second, jointStates, stateIndexByName, jointName,
+                                                    command.joint_position[backendIndex], 0.0);
+    }
+
+    appendWheelCommand(jointStates, stateIndexByName, policy, dt, command, components);
+
+    for (std::size_t i = 0; i < components.total.size(); ++i) {
+      components.total[i] = components.pd[i] + components.feedforward[i];
+      command.joint_torque[i] = components.feedforward[i];
+    }
+    backend_->setJointCmd(command);
+    return components;
+  }
+
+  double computePdTorque(const JointCommandGain& gain,
+                         const ulh_low_level_controller::JointStates& jointStates,
+                         const std::unordered_map<std::string, std::size_t>& stateIndexByName,
+                         const std::string& jointName,
+                         double desiredPosition,
+                         double desiredVelocity) const {
+    const auto stateIt = stateIndexByName.find(jointName);
+    if (stateIt == stateIndexByName.end()) {
+      return 0.0;
+    }
+    const std::size_t index = stateIt->second;
+    const double measuredPosition = index < jointStates.joint_position.size() ? jointStates.joint_position[index] : desiredPosition;
+    const double measuredVelocity = index < jointStates.joint_velocity.size() ? jointStates.joint_velocity[index] : 0.0;
+    return gain.kp * (desiredPosition - measuredPosition) + gain.kd * (desiredVelocity - measuredVelocity);
+  }
+
+  void appendWheelCommand(const ulh_low_level_controller::JointStates& jointStates,
+                          const std::unordered_map<std::string, std::size_t>& stateIndexByName,
+                          const PolicySample& policy,
+                          double dt,
+                          ulh_low_level_controller::JointCmd& command,
+                          TorqueComponents& components) {
+    const ulh_low_level_controller::PlanarVelocity leftVelocity = contactFramePlanarVelocity(policy, config_.leftContactFrame);
+    const ulh_low_level_controller::PlanarVelocity rightVelocity = contactFramePlanarVelocity(policy, config_.rightContactFrame);
+    const auto leftInput = makeWheelInput(jointStates, stateIndexByName, leftSteeringJoints_, leftDriveJoints_, leftVelocity, dt);
+    const auto rightInput = makeWheelInput(jointStates, stateIndexByName, rightSteeringJoints_, rightDriveJoints_, rightVelocity, dt);
+    const auto leftOutput = leftWheelController_.compute(leftInput);
+    const auto rightOutput = rightWheelController_.compute(rightInput);
+    writeWheelOutput(leftOutput, leftSteeringJoints_, leftDriveJoints_, command, components);
+    writeWheelOutput(rightOutput, rightSteeringJoints_, rightDriveJoints_, command, components);
+  }
+
+  ulh_low_level_controller::PlanarVelocity contactFramePlanarVelocity(const PolicySample& policy, const std::string& frameName) {
+    ulh_low_level_controller::PlanarVelocity velocity;
+    const auto& model = interface_.getPinocchioInterface().getModel();
+    pinocchio::Data data(model);
+    const pinocchio::FrameIndex frameId = model.getFrameId(frameName);
+    if (frameId == model.frames.size()) {
+      return velocity;
+    }
+
+    const vector_t q = mpcRobotModel_.getGeneralizedCoordinates(policy.state);
+    const vector_t v = mpcRobotModel_.getGeneralizedVelocities(policy.state, policy.input);
+    pinocchio::forwardKinematics(model, data, q, v);
+    pinocchio::updateFramePlacements(model, data);
+    Eigen::Matrix<scalar_t, 6, Eigen::Dynamic> jacobian(6, model.nv);
+    jacobian.setZero();
+    pinocchio::computeFrameJacobian(model, data, q, frameId, pinocchio::LOCAL_WORLD_ALIGNED, jacobian);
+    const vector_t twistWorld = jacobian * v;
+    const Eigen::Matrix3d worldToFrame = data.oMf[frameId].rotation().transpose();
+    const vector3_t linearLocal = worldToFrame * twistWorld.head<3>();
+    const vector3_t angularLocal = worldToFrame * twistWorld.tail<3>();
+    velocity.x = linearLocal.x();
+    velocity.y = linearLocal.y();
+    velocity.yaw = angularLocal.z();
+    return velocity;
+  }
+
+  ulh_low_level_controller::TwoWDTwoWSControllerInput makeWheelInput(
+      const ulh_low_level_controller::JointStates& jointStates,
+      const std::unordered_map<std::string, std::size_t>& stateIndexByName,
+      const std::array<std::string, 2>& steeringJoints,
+      const std::array<std::string, 2>& driveJoints,
+      const ulh_low_level_controller::PlanarVelocity& desiredVelocity,
+      double dt) const {
+    ulh_low_level_controller::TwoWDTwoWSControllerInput input;
+    input.desired_local_velocity = desiredVelocity;
+    input.normal_force_per_wheel = nominalNormalForcePerWheel_;
+    input.dt = dt;
+    input.have_module_state = true;
+    for (std::size_t i = 0; i < input.module_state.size(); ++i) {
+      input.have_module_state =
+          input.have_module_state &&
+          readJointValue(stateIndexByName, steeringJoints[i], jointStates.joint_position, input.module_state[i].steering_position) &&
+          readJointValue(stateIndexByName, steeringJoints[i], jointStates.joint_velocity, input.module_state[i].steering_velocity) &&
+          readJointValue(stateIndexByName, driveJoints[i], jointStates.joint_velocity, input.module_state[i].drive_velocity);
+    }
+    return input;
+  }
+
+  bool readJointValue(const std::unordered_map<std::string, std::size_t>& stateIndexByName,
+                      const std::string& jointName,
+                      const std::vector<double>& values,
+                      double& value) const {
+    const auto stateIt = stateIndexByName.find(jointName);
+    if (stateIt == stateIndexByName.end() || stateIt->second >= values.size()) {
+      return false;
+    }
+    value = values[stateIt->second];
+    return std::isfinite(value);
+  }
+
+  void writeWheelOutput(const ulh_low_level_controller::TwoWDTwoWSControllerOutput& output,
+                        const std::array<std::string, 2>& steeringJoints,
+                        const std::array<std::string, 2>& driveJoints,
+                        ulh_low_level_controller::JointCmd& command,
+                        TorqueComponents& components) {
+    for (std::size_t i = 0; i < output.module_torque.size(); ++i) {
+      writeFeedforwardTorque(steeringJoints[i], output.module_torque[i].steering_command, command, components);
+      writeFeedforwardTorque(driveJoints[i], output.module_torque[i].drive_command, command, components);
+    }
+  }
+
+  void writeFeedforwardTorque(const std::string& jointName,
+                              double torque,
+                              ulh_low_level_controller::JointCmd& command,
+                              TorqueComponents& components) {
+    const auto backendIt = backendJointIndexByName_.find(jointName);
+    if (backendIt == backendJointIndexByName_.end()) {
+      return;
+    }
+    const std::size_t index = backendIt->second;
+    command.joint_torque[index] += torque;
+    components.feedforward[index] += torque;
+  }
+
+  void publishCommand(const TorqueComponents& components, double time) {
+    if (!pdConfig_.monitor.enabled) {
+      return;
+    }
+    const rclcpp::Time stamp(static_cast<int64_t>(std::llround(time * 1.0e9)), RCL_ROS_TIME);
+    publishJointTorqueMessage(torqueTotalPublisher_, components.jointNames, components.total, stamp);
+    publishJointTorqueMessage(torquePdPublisher_, components.jointNames, components.pd, stamp);
+    publishJointTorqueMessage(torqueFeedforwardPublisher_, components.jointNames, components.feedforward, stamp);
+    publishTorqueMargin(components, stamp);
+  }
+
+  void publishJointTorqueMessage(const rclcpp::Publisher<sensor_msgs::msg::JointState>::SharedPtr& publisher,
+                                 const std::vector<std::string>& names,
+                                 const std::vector<double>& efforts,
+                                 const rclcpp::Time& stamp) const {
+    if (!publisher) {
+      return;
+    }
+    sensor_msgs::msg::JointState message;
+    message.header.stamp = stamp;
+    message.name = names;
+    message.effort = efforts;
+    publisher->publish(std::move(message));
+  }
+
+  void publishTorqueMargin(const TorqueComponents& components, const rclcpp::Time& stamp) const {
+    if (!torqueMarginPublisher_) {
+      return;
+    }
+    diagnostic_msgs::msg::DiagnosticArray message;
+    message.header.stamp = stamp;
+    message.status.reserve(components.jointNames.size());
+    for (std::size_t i = 0; i < components.jointNames.size(); ++i) {
+      const std::string& jointName = components.jointNames[i];
+      const auto gainIt = pdConfig_.gainsByJoint.find(jointName);
+      const double limit = gainIt != pdConfig_.gainsByJoint.end() ? gainIt->second.effortLimit : std::numeric_limits<double>::infinity();
+      const double ratio = std::isfinite(limit) ? std::abs(components.total[i]) / limit : 0.0;
+      const double margin = std::isfinite(limit) ? limit - std::abs(components.total[i]) : std::numeric_limits<double>::infinity();
+
+      diagnostic_msgs::msg::DiagnosticStatus status;
+      status.name = jointName;
+      if (ratio >= pdConfig_.monitor.criticalRatio) {
+        status.level = diagnostic_msgs::msg::DiagnosticStatus::ERROR;
+        status.message = "SAT";
+      } else if (ratio >= pdConfig_.monitor.warningRatio) {
+        status.level = diagnostic_msgs::msg::DiagnosticStatus::WARN;
+        status.message = "WARN";
+      } else {
+        status.level = diagnostic_msgs::msg::DiagnosticStatus::OK;
+        status.message = "OK";
+      }
+      appendKeyValue(status, "total", components.total[i]);
+      appendKeyValue(status, "limit", limit);
+      appendKeyValue(status, "ratio", ratio);
+      appendKeyValue(status, "margin", margin);
+      appendKeyValue(status, "state", status.message);
+      message.status.push_back(std::move(status));
+    }
+    torqueMarginPublisher_->publish(std::move(message));
+  }
+
+  void appendKeyValue(diagnostic_msgs::msg::DiagnosticStatus& status, const std::string& key, double value) const {
+    diagnostic_msgs::msg::KeyValue keyValue;
+    keyValue.key = key;
+    std::ostringstream stream;
+    stream << std::fixed << std::setprecision(6) << value;
+    keyValue.value = stream.str();
+    status.values.push_back(std::move(keyValue));
+  }
+
+  void appendKeyValue(diagnostic_msgs::msg::DiagnosticStatus& status, const std::string& key, const std::string& value) const {
+    diagnostic_msgs::msg::KeyValue keyValue;
+    keyValue.key = key;
+    keyValue.value = value;
+    status.values.push_back(std::move(keyValue));
+  }
+
+  TargetTrajectories currentObservationToResetTrajectory(const SystemObservation& observation) const {
+    vector_t targetState = observation.state;
+    targetState.tail(mpcRobotModel_.getGenCoordinatesDim()) = vector_t::Zero(mpcRobotModel_.getGenCoordinatesDim());
+    targetState.segment<2>(4) = vector_t::Zero(2);
+    return TargetTrajectories({observation.time}, {targetState}, {vector_t::Zero(observation.input.size())});
+  }
+
+  void recordWorkerException() {
+    std::lock_guard<std::mutex> lock(workerExceptionMutex_);
+    if (workerException_ == nullptr) {
+      workerException_ = std::current_exception();
+    }
+    stopRequested_.store(true);
+  }
+
+  const std::array<std::string, 2> leftSteeringJoints_{"left_F_turn_joint", "left_R_turn_joint"};
+  const std::array<std::string, 2> leftDriveJoints_{"left_F_wheel_joint", "left_R_wheel_joint"};
+  const std::array<std::string, 2> rightSteeringJoints_{"right_F_turn_joint", "right_R_turn_joint"};
+  const std::array<std::string, 2> rightDriveJoints_{"right_F_wheel_joint", "right_R_wheel_joint"};
+
+  rclcpp::Node::SharedPtr node_;
+  Config config_;
+  WBMpcSlidingContactInterface& interface_;
+  MPC_MRT_Interface mpcMrtInterface_;
+  WBAccelMpcRobotModel<scalar_t> mpcRobotModel_;
+  IntegratedPdConfig pdConfig_;
+  LoadedUlhQpConfig qpConfig_;
+  ulh_low_level_controller::TwoWDTwoWSControllerCore leftWheelController_;
+  ulh_low_level_controller::TwoWDTwoWSControllerCore rightWheelController_;
+  double nominalNormalForcePerWheel_ = 0.0;
+	  std::unique_ptr<ulh_low_level_controller::RobotBackEndInterface> backend_;
+	  std::unique_ptr<ulh_low_level_controller::VisualizerThread> visualizer_;
+
+  std::vector<std::string> backendJointNames_;
+  std::unordered_map<std::string, std::size_t> backendJointIndexByName_;
+  SystemObservation currentObservation_;
+
+  std::atomic<bool> stopRequested_{false};
+  std::jthread solverWorker_;
+  std::jthread controlWorker_;
+  mutable std::mutex workerExceptionMutex_;
+  std::exception_ptr workerException_;
+
+  rclcpp::Publisher<sensor_msgs::msg::JointState>::SharedPtr torqueTotalPublisher_;
+  rclcpp::Publisher<sensor_msgs::msg::JointState>::SharedPtr torquePdPublisher_;
+  rclcpp::Publisher<sensor_msgs::msg::JointState>::SharedPtr torqueFeedforwardPublisher_;
+  rclcpp::Publisher<diagnostic_msgs::msg::DiagnosticArray>::SharedPtr torqueMarginPublisher_;
+};
+
 // ============================================================================
 // Main Wiring
 // ============================================================================
@@ -704,6 +1509,56 @@ int main(int argc, char** argv) {
   RCLCPP_INFO(nodeHandle->get_logger(), "Full IK sliding SQP MPC ready: pico_reset=%.1fHz ik=%.1fHz mpc_sample=%.1fHz horizon=%.3f",
               bufferedReferenceConfig.picoInputHz, bufferedReferenceConfig.ikSolverHz, referenceManagerConfig.mpcSampleHz,
               interface.mpcSettings().timeHorizon_);
+
+  const bool enableUlhMujoco = declareAndGet<bool>(*nodeHandle, "ulh_mujoco.enabled", false);
+  if (enableUlhMujoco) {
+    UlhIntegratedMpcMujocoLoop::Config ulhConfig;
+    ulhConfig.modelPath = declareAndGet<std::string>(
+        *nodeHandle, "ulh_mujoco.model_path", packageShareFile("wheel_g1_description", {"mujoco", "wheel_g1.xml"}));
+    ulhConfig.pdConfigPath = declareAndGet<std::string>(
+        *nodeHandle, "ulh_mujoco.pd_config_path", packageShareFile("ulh_low_level_controller", {"config", "g1_mpc_mujoco_pd.yaml"}));
+    ulhConfig.monitorConfigPath = declareAndGet<std::string>(
+        *nodeHandle, "ulh_mujoco.monitor_config_path", packageShareFile("ulh_low_level_controller", {"config", "monitor.yaml"}));
+    ulhConfig.qpConfigPath = declareAndGet<std::string>(
+        *nodeHandle, "ulh_mujoco.qp_config_path", packageShareFile("ulh_low_level_controller", {"config", "controller.yaml"}));
+    ulhConfig.modelInfoPath = declareAndGet<std::string>(
+        *nodeHandle, "ulh_mujoco.model_info_path", packageShareFile("ulh_low_level_controller", {"config", "wheel_g1_model_info.yaml"}));
+	    ulhConfig.physicsRateHz = declareAndGet<double>(*nodeHandle, "ulh_mujoco.physics_rate_hz", ulhConfig.physicsRateHz);
+	    ulhConfig.controlRateHz = declareAndGet<double>(*nodeHandle, "ulh_mujoco.control_rate_hz", ulhConfig.controlRateHz);
+	    ulhConfig.mpcRateHz = declareAndGet<double>(*nodeHandle, "ulh_mujoco.mpc_rate_hz", ulhConfig.mpcRateHz);
+	    ulhConfig.visualizerRateHz = declareAndGet<double>(*nodeHandle, "ulh_mujoco.visualizer_rate_hz", ulhConfig.visualizerRateHz);
+	    ulhConfig.runtimeRateScale = declareAndGet<double>(*nodeHandle, "ulh_mujoco.runtime_rate_scale", ulhConfig.runtimeRateScale);
+	    ulhConfig.policyLookahead = declareAndGet<double>(*nodeHandle, "ulh_mujoco.policy_lookahead_s", ulhConfig.policyLookahead);
+	    ulhConfig.jointStatesTopic = declareAndGet<std::string>(*nodeHandle, "ulh_mujoco.joint_states_topic", ulhConfig.jointStatesTopic);
+	    ulhConfig.worldFrame = declareAndGet<std::string>(*nodeHandle, "ulh_mujoco.world_frame", ulhConfig.worldFrame);
+	    ulhConfig.baseFrame = declareAndGet<std::string>(*nodeHandle, "ulh_mujoco.base_frame", ulhConfig.baseFrame);
+	    ulhConfig.leftContactFrame = declareAndGet<std::string>(*nodeHandle, "ulh_mujoco.left_contact_frame", ulhConfig.leftContactFrame);
+    ulhConfig.rightContactFrame = declareAndGet<std::string>(*nodeHandle, "ulh_mujoco.right_contact_frame", ulhConfig.rightContactFrame);
+
+    UlhIntegratedMpcMujocoLoop integratedLoop(nodeHandle, std::move(ulhConfig), interface, mpc);
+    integratedLoop.run();
+
+    std::thread rosSpinThread([&nodeHandle]() { rclcpp::spin(nodeHandle); });
+    std::exception_ptr runtimeException;
+    try {
+      while (rclcpp::ok()) {
+        integratedLoop.rethrowWorkerException();
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+      }
+    } catch (...) {
+      runtimeException = std::current_exception();
+      rclcpp::shutdown();
+    }
+    integratedLoop.stop();
+    if (rosSpinThread.joinable()) {
+      rosSpinThread.join();
+    }
+    fullIkReference->stop();
+    if (runtimeException != nullptr) {
+      std::rethrow_exception(runtimeException);
+    }
+    return 0;
+  }
 
   MPC_ROS_Interface mpcNode(mpc, robotName);
   mpcNode.launchNodes(nodeHandle, qos);

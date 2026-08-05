@@ -1,0 +1,7 @@
+robot_backend_monitor:
+  enabled: true
+  publish_rate_hz: 100.0
+  qos_depth: 10
+  joint_states_topic: robot_backend/received_joint_states
+  joint_commands_topic: robot_backend/received_joint_commands
+
