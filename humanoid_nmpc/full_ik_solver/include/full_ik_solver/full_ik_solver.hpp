@@ -58,6 +58,7 @@ private:
     const LegTargetSet & targets,
     const JointState & seed,
     JointState & selected,
+    JointState & velocities,
     SolverMonitor & monitor);
   Eigen::Vector3d applySupportStage(
     const LegTargetSet & targets,
@@ -69,6 +70,7 @@ private:
     const FullIkInput & input,
     const LegTargetSet & targets,
     JointState selected,
+    JointState velocities,
     const Eigen::Vector3d & com,
     const std::vector<Eigen::Vector2d> & support_polygon,
     const SolverMonitor & monitor) const;

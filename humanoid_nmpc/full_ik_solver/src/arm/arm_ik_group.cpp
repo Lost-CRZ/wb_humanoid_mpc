@@ -45,7 +45,8 @@ SideArray<std::string> ArmIkGroup::updateTargetsAndSample(
   const Eigen::Affine3d & torso_world,
   const std::optional<Eigen::Affine3d> & anchor_world,
   const JointState & seed,
-  JointState & selected)
+  JointState & selected,
+  JointState & velocities)
 {
   SideArray<std::string> status;
   const Eigen::Affine3d world_torso = torso_world.inverse();
@@ -66,6 +67,7 @@ SideArray<std::string> ArmIkGroup::updateTargetsAndSample(
 
     if (!hand_target.has_value()) {
       selected.arm(side) = seed.arm(side);
+      velocities.arm(side).assign(seed.arm(side).size(), 0.0);
       side_worker.setTarget(std::nullopt, std::nullopt);
       bySide(status, side) = "default: current seed, no target";
       continue;
@@ -73,6 +75,7 @@ SideArray<std::string> ArmIkGroup::updateTargetsAndSample(
 
     side_worker.setTarget(hand_target, elbow_target);
     selected.arm(side) = side_worker.latestPositions();
+    velocities.arm(side) = side_worker.latestVelocities();
     bySide(status, side) = side_worker.latestStatus();
   }
 

@@ -21,13 +21,13 @@ namespace full_ik_solver
 // - Initial joint seed, torso-frame hand target, optional torso-frame elbow target.
 //
 // Output:
-// - Latest accepted arm joint vector and centralized status string.
+// - Latest accepted arm joint position/velocity vectors and centralized status string.
 //
 // Main public API:
 // - start()/stop() own the worker thread.
 // - setSeedIfUninitialized() initializes accepted state once.
 // - setTarget() updates the worker target buffer.
-// - latestPositions()/latestStatus() sample accepted output.
+// - latestPositions()/latestVelocities()/latestStatus() sample accepted output.
 //
 // Target/core function:
 // - solveLoop() repeatedly solves, validates, and commits or rejects arm IK.
@@ -50,6 +50,7 @@ public:
     const std::optional<Eigen::Affine3d> & target_torso,
     const std::optional<Eigen::Vector3d> & elbow_target_torso);
   std::vector<double> latestPositions() const;
+  std::vector<double> latestVelocities() const;
   std::string latestStatus() const;
 
 private:
@@ -76,6 +77,7 @@ private:
   std::optional<Eigen::Affine3d> target_torso_;
   std::optional<Eigen::Vector3d> elbow_target_torso_;
   std::vector<double> accepted_positions_;
+  std::vector<double> accepted_velocities_;
   std::string status_ = "not initialized";
 };
 

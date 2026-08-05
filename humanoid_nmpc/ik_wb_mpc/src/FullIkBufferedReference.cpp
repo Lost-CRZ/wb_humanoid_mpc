@@ -43,6 +43,8 @@ FullIkBufferedReferenceConfig FullIkBufferedReferenceConfig::load(const std::str
 
   loadData::loadCppDataType(infoFile, prefix + ".pico_input_hz", config.picoInputHz);
   loadData::loadCppDataType(infoFile, prefix + ".ik_solver_hz", config.ikSolverHz);
+  config.bufferSampleHz = config.picoInputHz;
+  loadData::loadCppDataType(infoFile, prefix + ".buffer_sample_hz", config.bufferSampleHz);
   loadData::loadCppDataType(infoFile, prefix + ".mpc_sample_hz", config.mpcSampleHz);
   loadData::loadCppDataType(infoFile, prefix + ".buffer_duration", config.bufferDuration);
   loadData::loadCppDataType(infoFile, prefix + ".stale_timeout", config.staleTimeout);
@@ -54,7 +56,8 @@ FullIkBufferedReferenceConfig FullIkBufferedReferenceConfig::load(const std::str
 
   if (verbose) {
     std::cerr << "[FullIkBufferedReference] pico_input_hz=" << config.picoInputHz << " ik_solver_hz=" << config.ikSolverHz
-              << " mpc_sample_hz=" << config.mpcSampleHz << " buffer_duration=" << config.bufferDuration
+              << " buffer_sample_hz=" << config.bufferSampleHz << " mpc_sample_hz=" << config.mpcSampleHz
+              << " buffer_duration=" << config.bufferDuration
               << " stale_timeout=" << config.staleTimeout << " hold_on_stale=" << config.holdOnStale
               << " base_velocity_accel_limit=(" << config.baseVelocityAccelerationLimit.transpose() << ")" << std::endl;
   }
@@ -64,7 +67,7 @@ FullIkBufferedReferenceConfig FullIkBufferedReferenceConfig::load(const std::str
 }
 
 void FullIkBufferedReferenceConfig::validate() const {
-  if (picoInputHz <= 0.0 || ikSolverHz <= 0.0 || mpcSampleHz <= 0.0) {
+  if (picoInputHz <= 0.0 || ikSolverHz <= 0.0 || bufferSampleHz <= 0.0 || mpcSampleHz <= 0.0) {
     throw std::runtime_error("FullIkBufferedReferenceConfig frequencies must be positive");
   }
   if (bufferDuration <= 0.0 || staleTimeout < 0.0) {
@@ -212,6 +215,7 @@ void FullIkBufferedReference::buildJointLookup() {
         lookup.source = JointSource::Arm;
         lookup.side = side;
         lookup.index = static_cast<size_t>(std::distance(armNames.begin(), armIt));
+        lookup.velocityLimit = fullIkConfig_.armParams(side).joint_velocity_limit;
       }
 
       const std::vector<std::string>& legNames = fullIkConfig_.legParams(side).joint_names;
@@ -220,6 +224,8 @@ void FullIkBufferedReference::buildJointLookup() {
         lookup.source = JointSource::Leg;
         lookup.side = side;
         lookup.index = static_cast<size_t>(std::distance(legNames.begin(), legIt));
+        lookup.velocityLimit =
+            fullIkConfig_.legParams(side).enforce_velocity_limits ? fullIkConfig_.legParams(side).joint_velocity_limit : 0.0;
       }
     }
 
@@ -232,7 +238,7 @@ void FullIkBufferedReference::buildJointLookup() {
 // ============================================================================
 
 void FullIkBufferedReference::bufferLoop() {
-  const std::chrono::duration<double> period(safeSampleDt(config_.picoInputHz));
+  const std::chrono::duration<double> period(safeSampleDt(config_.bufferSampleHz));
 
   while (running_.load()) {
     std::this_thread::sleep_for(period);
@@ -263,7 +269,7 @@ void FullIkBufferedReference::commitLatestOutput(scalar_t sampleTime,
   {
     std::lock_guard<std::mutex> lock(mutex_);
     if (!buffer_.empty() && adjustedSampleTime <= buffer_.back().time) {
-      adjustedSampleTime = buffer_.back().time + safeSampleDt(config_.picoInputHz);
+      adjustedSampleTime = buffer_.back().time + safeSampleDt(config_.bufferSampleHz);
     }
   }
 
@@ -278,10 +284,9 @@ void FullIkBufferedReference::commitLatestOutput(scalar_t sampleTime,
 
   {
     std::lock_guard<std::mutex> lock(mutex_);
-    if (!buffer_.empty()) {
-      const FullIkReferenceSample& previous = buffer_.back();
-      const scalar_t dt = std::max(sample.time - previous.time, static_cast<scalar_t>(1.0e-6));
-      sample.dq = (sample.q - previous.q) / dt;
+    const bool velocityLimited = clampJointVelocities(sample);
+    if (velocityLimited) {
+      sample.status = sample.status.empty() ? "velocity limited" : sample.status + ", velocity limited";
     }
 
     buffer_.push_back(std::move(sample));
@@ -296,7 +301,7 @@ vector4_t FullIkBufferedReference::limitBaseVelocityCommand(const vector4_t& tar
   }
 
   std::lock_guard<std::mutex> lock(mutex_);
-  scalar_t previousSampleTime = sampleTime - safeSampleDt(config_.picoInputHz);
+  scalar_t previousSampleTime = sampleTime - safeSampleDt(config_.bufferSampleHz);
   if (!buffer_.empty()) {
     previousSampleTime = buffer_.back().time;
   }
@@ -311,6 +316,23 @@ vector4_t FullIkBufferedReference::limitBaseVelocityCommand(const vector4_t& tar
   limitedBaseVelocityCommand_ = limitedCommand;
   hasLimitedBaseVelocityCommand_ = true;
   return limitedCommand;
+}
+
+bool FullIkBufferedReference::clampJointVelocities(FullIkReferenceSample& sample) const {
+  bool limited = false;
+  for (Eigen::Index i = 0; i < sample.dq.size() && i < static_cast<Eigen::Index>(jointLookup_.size()); ++i) {
+    const scalar_t velocityLimit = jointLookup_[static_cast<size_t>(i)].velocityLimit;
+    if (velocityLimit <= 0.0) {
+      continue;
+    }
+
+    const scalar_t limitedVelocity = std::clamp(sample.dq[i], -velocityLimit, velocityLimit);
+    if (limitedVelocity != sample.dq[i]) {
+      sample.dq[i] = limitedVelocity;
+      limited = true;
+    }
+  }
+  return limited;
 }
 
 FullIkReferenceSample FullIkBufferedReference::makeSample(scalar_t sampleTime,
@@ -328,8 +350,14 @@ FullIkReferenceSample FullIkBufferedReference::makeSample(scalar_t sampleTime,
     const JointLookup& lookup = jointLookup_[i];
     if (lookup.source == JointSource::Arm && lookup.index < output.armPositions(lookup.side).size()) {
       sample.q[static_cast<Eigen::Index>(i)] = output.armPositions(lookup.side)[lookup.index];
+      if (lookup.index < output.armVelocities(lookup.side).size()) {
+        sample.dq[static_cast<Eigen::Index>(i)] = output.armVelocities(lookup.side)[lookup.index];
+      }
     } else if (lookup.source == JointSource::Leg && lookup.index < output.legPositions(lookup.side).size()) {
       sample.q[static_cast<Eigen::Index>(i)] = output.legPositions(lookup.side)[lookup.index];
+      if (lookup.index < output.legVelocities(lookup.side).size()) {
+        sample.dq[static_cast<Eigen::Index>(i)] = output.legVelocities(lookup.side)[lookup.index];
+      }
     }
   }
 

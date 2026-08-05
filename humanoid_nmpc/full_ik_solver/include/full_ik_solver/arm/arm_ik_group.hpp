@@ -19,7 +19,7 @@ namespace full_ik_solver
 // - Current torso pose and per-side arm seeds.
 //
 // Output:
-// - Latest internally accepted arm joint positions written into JointState.
+// - Latest internally accepted arm joint positions/velocities written into JointState.
 // - Per-side worker status strings for the centralized solver monitor.
 //
 // Main public API:
@@ -44,7 +44,8 @@ public:
     const Eigen::Affine3d & torso_world,
     const std::optional<Eigen::Affine3d> & anchor_world,
     const JointState & seed,
-    JointState & selected);
+    JointState & selected,
+    JointState & velocities);
 
 private:
   ArmIkWorker & worker(Side side);

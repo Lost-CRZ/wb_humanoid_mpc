@@ -131,7 +131,7 @@
 
     arm_solver:
       hz: 500.0
-      joint_velocity_limit: 1.0
+      joint_velocity_limit: 0.8
       use_elbow_targets: false
       weights:
         position: 2.0

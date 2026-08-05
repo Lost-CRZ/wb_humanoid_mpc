@@ -27,6 +27,16 @@ std::vector<double> seedOrFallback(
   return std::vector<double>(expected_size, 0.0);
 }
 
+JointState zeroVelocityLike(const FullIkConfig & config)
+{
+  JointState velocities;
+  for (const Side side : allSides()) {
+    velocities.arm(side).assign(config.armParams(side).joint_names.size(), 0.0);
+    velocities.leg(side).assign(config.legParams(side).joint_names.size(), 0.0);
+  }
+  return velocities;
+}
+
 }  // namespace
 
 // ============================================================================
@@ -101,15 +111,22 @@ FullIkOutput FullIkSolver::computeOnce(const FullIkInput & input)
   LegTargetSet targets = leg_posture_solver_->postureTargets(input);
   SolverMonitor monitor(input.buttons, targets.status);
   JointState selected = seed;
+  JointState velocities = zeroVelocityLike(config_);
 
   leg_posture_solver_->solve(
     targets, seed, selected, accepted_positions_, *this, *support_filter_, monitor);
-  updateArmStage(input, targets, seed, selected, monitor);
+  updateArmStage(input, targets, seed, selected, velocities, monitor);
 
+  const JointState selectedBeforeSupport = selected;
   std::vector<Eigen::Vector2d> polygon;
   const Eigen::Vector3d com = applySupportStage(targets, seed, selected, polygon, monitor);
+  for (const Side side : allSides()) {
+    if (selected.arm(side) != selectedBeforeSupport.arm(side)) {
+      velocities.arm(side).assign(config_.armParams(side).joint_names.size(), 0.0);
+    }
+  }
 
-  return makeOutput(input, targets, std::move(selected), com, polygon, monitor);
+  return makeOutput(input, targets, std::move(selected), std::move(velocities), com, polygon, monitor);
 }
 
 JointState FullIkSolver::seedState(const FullIkInput & input) const
@@ -138,6 +155,7 @@ void FullIkSolver::updateArmStage(
   const LegTargetSet & targets,
   const JointState & seed,
   JointState & selected,
+  JointState & velocities,
   SolverMonitor & monitor)
 {
   setRobotState(targets.base_world, selected);
@@ -148,7 +166,7 @@ void FullIkSolver::updateArmStage(
   // Arm workers run independently. This stage only updates targets and samples
   // their latest internally accepted joint positions.
   const SideArray<std::string> arm_status =
-    arm_group_->updateTargetsAndSample(input, torso_world, anchor_world, seed, selected);
+    arm_group_->updateTargetsAndSample(input, torso_world, anchor_world, seed, selected, velocities);
   for (const Side side : allSides()) {
     monitor.append(sideName(side) + "_arm=" + bySide(arm_status, side));
   }
@@ -176,6 +194,7 @@ FullIkOutput FullIkSolver::makeOutput(
   const FullIkInput & input,
   const LegTargetSet & targets,
   JointState selected,
+  JointState velocities,
   const Eigen::Vector3d & com,
   const std::vector<Eigen::Vector2d> & support_polygon,
   const SolverMonitor & monitor) const
@@ -184,6 +203,7 @@ FullIkOutput FullIkSolver::makeOutput(
   output.base_target = targets.base_world;
   output.foot_target_world = targets.foot_world;
   output.positions = std::move(selected);
+  output.velocities = std::move(velocities);
   output.com_world = com;
   output.support_polygon = support_polygon;
   output.hand_target_world = input.hand_target_world;

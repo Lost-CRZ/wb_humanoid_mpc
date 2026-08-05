@@ -32,6 +32,7 @@ namespace ocs2::humanoid::ik_wb_mpc {
 struct FullIkBufferedReferenceConfig {
   scalar_t picoInputHz = 50.0;
   scalar_t ikSolverHz = 100.0;
+  scalar_t bufferSampleHz = 50.0;
   scalar_t mpcSampleHz = 60.0;
   scalar_t bufferDuration = 2.0;
   scalar_t staleTimeout = 0.25;
@@ -66,6 +67,8 @@ struct FullIkPicoCommand {
  *
  * q and dq follow ModelSettings::mpcModelJointNames order. Joints not solved by
  * the full IK layer are filled from the previous sample or zero during startup.
+ * IK-owned joints are exported through the same configured velocity limits that
+ * bound the arm/leg IK solver step.
  */
 struct FullIkReferenceSample {
   scalar_t time = 0.0;
@@ -137,12 +140,14 @@ class FullIkBufferedReference {
     JointSource source = JointSource::Unknown;
     full_ik_solver::Side side = full_ik_solver::Side::Left;
     size_t index = 0;
+    scalar_t velocityLimit = 0.0;
   };
 
   void buildJointLookup();
   void bufferLoop();
   void commitLatestOutput(scalar_t sampleTime, const full_ik_solver::FullIkOutput& output, const vector4_t& baseVelocityCommand);
   vector4_t limitBaseVelocityCommand(const vector4_t& targetCommand, scalar_t sampleTime);
+  bool clampJointVelocities(FullIkReferenceSample& sample) const;
   FullIkReferenceSample makeSample(scalar_t sampleTime,
                                    const full_ik_solver::FullIkOutput& output,
                                    const vector4_t& baseVelocityCommand) const;

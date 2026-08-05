@@ -13,7 +13,7 @@
         elbow_frame: left_elbow_link
         use_elbow: false
         default_joint_positions: [0.0, 0.2, 0.0, 0.8, 0.0, 0.0, 0.0]
-        joint_velocity_limit: 3.0
+        joint_velocity_limit: 0.8
         weights:
           position: 2.0
           orientation: 0.02
@@ -30,7 +30,7 @@
         elbow_frame: right_elbow_link
         use_elbow: false
         default_joint_positions: [0.0, -0.2, 0.0, 0.8, 0.0, 0.0, 0.0]
-        joint_velocity_limit: 3.0
+        joint_velocity_limit: 0.8
         weights:
           position: 2.0
           orientation: 0.02

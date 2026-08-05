@@ -1941,9 +1941,10 @@ int main(int argc, char** argv) {
   auto qos = rclcpp::QoS(1);
   qos.best_effort();
 
-  RCLCPP_INFO(nodeHandle->get_logger(), "Full IK sliding SQP MPC ready: pico_reset=%.1fHz ik=%.1fHz mpc_sample=%.1fHz horizon=%.3f",
-              bufferedReferenceConfig.picoInputHz, bufferedReferenceConfig.ikSolverHz, referenceManagerConfig.mpcSampleHz,
-              interface.mpcSettings().timeHorizon_);
+  RCLCPP_INFO(nodeHandle->get_logger(),
+              "Full IK sliding SQP MPC ready: pico_reset=%.1fHz ik=%.1fHz buffer_sample=%.1fHz mpc_sample=%.1fHz horizon=%.3f",
+              bufferedReferenceConfig.picoInputHz, bufferedReferenceConfig.ikSolverHz, bufferedReferenceConfig.bufferSampleHz,
+              referenceManagerConfig.mpcSampleHz, interface.mpcSettings().timeHorizon_);
 
   if (enableUlhMujoco) {
     UlhIntegratedMpcMujocoLoop::Config ulhConfig;

@@ -169,6 +169,9 @@ void PlacoArmIkSolver::step()
     angle_error <= impl_->params.orientation_deadband &&
     elbow_position_error <= impl_->params.elbow_position_deadband)
   {
+    for (const auto & joint : impl_->params.joint_names) {
+      impl_->robot->set_joint_velocity(joint, 0.0);
+    }
     return;
   }
 
@@ -190,6 +193,16 @@ std::vector<double> PlacoArmIkSolver::jointPositions() const
     positions.push_back(impl_->robot->get_joint(joint));
   }
   return positions;
+}
+
+std::vector<double> PlacoArmIkSolver::jointVelocities() const
+{
+  std::vector<double> velocities;
+  velocities.reserve(impl_->params.joint_names.size());
+  for (const auto & joint : impl_->params.joint_names) {
+    velocities.push_back(impl_->robot->get_joint_velocity(joint));
+  }
+  return velocities;
 }
 
 }  // namespace placo_arm_ik

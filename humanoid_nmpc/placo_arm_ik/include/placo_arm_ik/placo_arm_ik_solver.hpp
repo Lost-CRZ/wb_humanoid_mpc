@@ -43,6 +43,7 @@ public:
   void setJointPositions(const std::vector<double> & positions);
   void step();
   std::vector<double> jointPositions() const;
+  std::vector<double> jointVelocities() const;
 
 private:
   struct Impl;

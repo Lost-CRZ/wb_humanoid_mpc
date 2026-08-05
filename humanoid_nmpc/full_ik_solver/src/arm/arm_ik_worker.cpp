@@ -19,6 +19,7 @@ ArmIkWorker::ArmIkWorker(
   solver_(std::make_unique<placo_arm_ik::PlacoArmIkSolver>(params))
 {
   accepted_positions_.assign(params_.joint_names.size(), 0.0);
+  accepted_velocities_.assign(params_.joint_names.size(), 0.0);
 }
 
 ArmIkWorker::~ArmIkWorker()
@@ -62,6 +63,7 @@ void ArmIkWorker::setSeedIfUninitialized(const std::vector<double> & seed)
     return;
   }
   accepted_positions_ = seed;
+  accepted_velocities_.assign(params_.joint_names.size(), 0.0);
   initialized_ = true;
   status_ = "initialized";
   wakeup_.notify_one();
@@ -84,6 +86,12 @@ std::vector<double> ArmIkWorker::latestPositions() const
 {
   std::lock_guard<std::mutex> lock(mutex_);
   return accepted_positions_;
+}
+
+std::vector<double> ArmIkWorker::latestVelocities() const
+{
+  std::lock_guard<std::mutex> lock(mutex_);
+  return accepted_velocities_;
 }
 
 std::string ArmIkWorker::latestStatus() const
@@ -116,6 +124,7 @@ void ArmIkWorker::solveLoop()
 
     if (!target.has_value()) {
       std::lock_guard<std::mutex> lock(mutex_);
+      accepted_velocities_.assign(params_.joint_names.size(), 0.0);
       status_ = "holding: no target";
       continue;
     }
@@ -131,16 +140,19 @@ void ArmIkWorker::solveLoop()
       }
       solver_->step();
       const std::vector<double> candidate = solver_->jointPositions();
+      const std::vector<double> candidate_velocity = solver_->jointVelocities();
       const Eigen::Affine3d candidate_pose = solver_->currentEePose();
 
       std::string rejection_reason;
       if (validateCandidate(seed, candidate, seed_pose, candidate_pose, target.value(), rejection_reason)) {
         std::lock_guard<std::mutex> lock(mutex_);
         accepted_positions_ = candidate;
+        accepted_velocities_ = candidate_velocity;
         status_ = "accepted";
       } else {
         solver_->setJointPositions(seed);
         std::lock_guard<std::mutex> lock(mutex_);
+        accepted_velocities_.assign(params_.joint_names.size(), 0.0);
         status_ = rejection_reason;
       }
     } catch (const std::exception & e) {
@@ -149,6 +161,7 @@ void ArmIkWorker::solveLoop()
       } catch (const std::exception &) {
       }
       std::lock_guard<std::mutex> lock(mutex_);
+      accepted_velocities_.assign(params_.joint_names.size(), 0.0);
       status_ = std::string("rejected: ") + e.what();
     }
   }

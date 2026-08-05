@@ -374,6 +374,7 @@ struct FullIkOutput
     Eigen::Affine3d::Identity(),
   };
   JointState positions;
+  JointState velocities;
   Eigen::Vector3d com_world = Eigen::Vector3d::Zero();
   std::vector<Eigen::Vector2d> support_polygon;
   OptionalPoseSet hand_target_world;
@@ -397,6 +398,26 @@ struct FullIkOutput
   const std::vector<double> & legPositions(Side side) const
   {
     return positions.leg(side);
+  }
+
+  std::vector<double> & armVelocities(Side side)
+  {
+    return velocities.arm(side);
+  }
+
+  const std::vector<double> & armVelocities(Side side) const
+  {
+    return velocities.arm(side);
+  }
+
+  std::vector<double> & legVelocities(Side side)
+  {
+    return velocities.leg(side);
+  }
+
+  const std::vector<double> & legVelocities(Side side) const
+  {
+    return velocities.leg(side);
   }
 
   Eigen::Affine3d & footTarget(Side side)

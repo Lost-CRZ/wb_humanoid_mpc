@@ -127,11 +127,11 @@ void FullIkVisualizer::publishJointState(const rclcpp::Time & stamp, const FullI
     syncOutputJointState(
       config_.legParams(side).joint_names,
       output.legPositions(side),
-      {});
+      output.legVelocities(side));
     syncOutputJointState(
       config_.armParams(side).joint_names,
       output.armPositions(side),
-      {});
+      output.armVelocities(side));
   }
 
   sensor_msgs::msg::JointState joint_state;

@@ -472,8 +472,9 @@ collision_constraint
 ik_reference
 {
   pico_input_hz              50.0
-  ik_solver_hz              100.0
-  mpc_sample_hz             60.0
+  ik_solver_hz              250.0
+  buffer_sample_hz          250.0
+  mpc_sample_hz             250.0
   buffer_duration           2.0
   stale_timeout             0.25
   hold_on_stale             true
