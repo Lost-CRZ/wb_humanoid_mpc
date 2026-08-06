@@ -271,15 +271,15 @@ R
 {
   scaling 1e-3
 
-  ;; Feet Contact Forces: [LF, RF, LH, RH] ;;
-  (0,0)   0.010       ; left_force_x
-  (1,1)   0.010       ; left_force_y
+  ;; Sliding-wheel contact input: [a_l_xy, Fz_l, M_l, a_r_xy, Fz_r, M_r] ;;
+  (0,0)   0.010       ; left_accel_x
+  (1,1)   0.010       ; left_accel_y
   (2,2)   0.001       ; left_force_z
   (3,3)   0.01       ; left_moment_x
   (4,4)   0.01       ; left_moment_y
   (5,5)   10.0       ; left_moment_z
-  (6,6)   0.010       ; right_force_x
-  (7,7)   0.010       ; right_force_y
+  (6,6)   0.010       ; right_accel_x
+  (7,7)   0.010       ; right_accel_y
   (8,8)   0.001       ; right_force_z
   (9,9)   0.01       ; right_moment_x
   (10,10) 0.01       ; right_moment_y

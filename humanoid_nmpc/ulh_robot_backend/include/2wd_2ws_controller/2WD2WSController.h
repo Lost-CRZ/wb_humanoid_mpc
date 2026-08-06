@@ -35,6 +35,13 @@ private:
   static double approach(double current, double target, double maximum_delta);
   static double signedDirection(double value);
   static double wheelSpeedSquared(const PlanarVelocity & command, double wheel_x);
+  static double wheelAccelerationAlongHeading(
+    const PlanarAcceleration & command,
+    double wheel_x,
+    double steering);
+  static double wheelForceAlongHeading(
+    const PlanarForce & command,
+    double steering);
   static double weightedVelocityError(
     const PlanarVelocity & velocity,
     const PlanarVelocity & reference,
@@ -79,6 +86,7 @@ private:
     const TwoWDTwoWSModuleState & state,
     double desired_steering,
     double desired_drive_velocity,
+    double desired_drive_force,
     double normal_force,
     double dt);
 

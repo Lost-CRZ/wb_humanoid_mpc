@@ -128,10 +128,20 @@ TwoWDTwoWSControllerOutput TwoWDTwoWSControllerCore::compute(
     steeringAlignmentGate(input.module_state, input.have_module_state, output.wheel_target);
   const std::array<double, 2> raw_drive_target{
     std::clamp(
-      alignment_gate[0] * output.wheel_target[0].linear_speed / qp_config_.wheel_radius,
+      alignment_gate[0] *
+        (output.wheel_target[0].linear_speed +
+        input.dt * wheelAccelerationAlongHeading(
+          input.desired_local_acceleration, qp_config_.front_wheel_x,
+          output.wheel_target[0].steering)) /
+        qp_config_.wheel_radius,
       -qp_config_.max_drive_velocity, qp_config_.max_drive_velocity),
     std::clamp(
-      alignment_gate[1] * output.wheel_target[1].linear_speed / qp_config_.wheel_radius,
+      alignment_gate[1] *
+        (output.wheel_target[1].linear_speed +
+        input.dt * wheelAccelerationAlongHeading(
+          input.desired_local_acceleration, qp_config_.rear_wheel_x,
+          output.wheel_target[1].steering)) /
+        qp_config_.wheel_radius,
       -qp_config_.max_drive_velocity, qp_config_.max_drive_velocity)};
 
   const double max_delta = qp_config_.max_drive_acceleration * input.dt;
@@ -143,10 +153,14 @@ TwoWDTwoWSControllerOutput TwoWDTwoWSControllerCore::compute(
   if (input.have_module_state) {
     output.module_torque[0] = solveModuleQP(
       input.module_state[0], output.wheel_target[0].steering,
-      output.drive_velocity_target[0], input.normal_force_per_wheel, input.dt);
+      output.drive_velocity_target[0],
+      0.5 * wheelForceAlongHeading(input.desired_local_planar_force, output.wheel_target[0].steering),
+      input.normal_force_per_wheel, input.dt);
     output.module_torque[1] = solveModuleQP(
       input.module_state[1], output.wheel_target[1].steering,
-      output.drive_velocity_target[1], input.normal_force_per_wheel, input.dt);
+      output.drive_velocity_target[1],
+      0.5 * wheelForceAlongHeading(input.desired_local_planar_force, output.wheel_target[1].steering),
+      input.normal_force_per_wheel, input.dt);
   }
 
   return output;
@@ -182,6 +196,22 @@ double TwoWDTwoWSControllerCore::wheelSpeedSquared(
 {
   const double lateral_velocity = command.y + command.yaw * wheel_x;
   return command.x * command.x + lateral_velocity * lateral_velocity;
+}
+
+double TwoWDTwoWSControllerCore::wheelAccelerationAlongHeading(
+  const PlanarAcceleration & command,
+  const double wheel_x,
+  const double steering)
+{
+  const double lateral_acceleration = command.y + command.yaw * wheel_x;
+  return command.x * std::cos(steering) + lateral_acceleration * std::sin(steering);
+}
+
+double TwoWDTwoWSControllerCore::wheelForceAlongHeading(
+  const PlanarForce & command,
+  const double steering)
+{
+  return command.x * std::cos(steering) + command.y * std::sin(steering);
 }
 
 double TwoWDTwoWSControllerCore::weightedVelocityError(
@@ -579,6 +609,7 @@ TwoWDTwoWSModuleTorque TwoWDTwoWSControllerCore::solveModuleQP(
   const TwoWDTwoWSModuleState & state,
   const double desired_steering,
   const double desired_drive_velocity,
+  const double desired_drive_force,
   const double normal_force,
   const double dt)
 {
@@ -615,6 +646,8 @@ TwoWDTwoWSModuleTorque TwoWDTwoWSControllerCore::solveModuleQP(
 
   const double drive_velocity_per_torque = dt / qp_config_.drive_inertia_y;
   const double drive_cost_constant = state.drive_velocity - desired_drive_velocity;
+  const double drive_force_per_torque = 1.0 / qp_config_.wheel_radius;
+  const double drive_force_cost_constant = -desired_drive_force;
 
   const auto steering_bounds = velocityLimitedTorqueBounds(
     qp_config_.max_steering_torque, steering_velocity_constant,
@@ -631,13 +664,18 @@ TwoWDTwoWSModuleTorque TwoWDTwoWSControllerCore::solveModuleQP(
     0.0,
     2.0 * (
       qp_config_.qp_drive_velocity_weight * drive_velocity_per_torque *
-      drive_velocity_per_torque + qp_config_.qp_drive_torque_weight)
+      drive_velocity_per_torque +
+      qp_config_.qp_drive_force_weight * drive_force_per_torque *
+      drive_force_per_torque + qp_config_.qp_drive_torque_weight)
   };
   const std::array<double, 2> g{
     2.0 * qp_config_.qp_steering_angle_weight *
     steering_position_per_torque * steering_cost_constant,
-    2.0 * qp_config_.qp_drive_velocity_weight *
-    drive_velocity_per_torque * drive_cost_constant
+    2.0 * (
+      qp_config_.qp_drive_velocity_weight *
+      drive_velocity_per_torque * drive_cost_constant +
+      qp_config_.qp_drive_force_weight *
+      drive_force_per_torque * drive_force_cost_constant)
   };
   const std::array<double, 2> lower{steering_bounds.first, drive_bounds.first};
   const std::array<double, 2> upper{steering_bounds.second, drive_bounds.second};
@@ -810,6 +848,9 @@ TwoWDTwoWSController::RuntimeConfig TwoWDTwoWSController::loadConfig(
   qp.qp_drive_velocity_weight =
     readOptionalDouble(
     controller, "qp_drive_velocity_weight", qp.qp_drive_velocity_weight);
+  qp.qp_drive_force_weight =
+    readOptionalDouble(
+    controller, "qp_drive_force_weight", qp.qp_drive_force_weight);
   qp.qp_steering_torque_weight =
     readOptionalDouble(
     controller, "qp_steering_torque_weight", qp.qp_steering_torque_weight);

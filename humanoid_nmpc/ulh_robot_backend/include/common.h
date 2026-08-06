@@ -41,6 +41,7 @@ struct QPSolverConfig
 
   double qp_steering_angle_weight{100.0};
   double qp_drive_velocity_weight{1.0};
+  double qp_drive_force_weight{0.0};
   double qp_steering_torque_weight{0.01};
   double qp_drive_torque_weight{0.01};
   double steering_reverse_hysteresis_rad{0.10};
@@ -72,6 +73,21 @@ struct PlanarVelocity
   double yaw{0.0};
 };
 
+struct PlanarAcceleration
+{
+  // Planar acceleration in the owning 2WD-2WS unit's local attach-link frame.
+  double x{0.0};
+  double y{0.0};
+  double yaw{0.0};
+};
+
+struct PlanarForce
+{
+  // Planar force applied by the lower unit on the upper G1 in local attach-link frame.
+  double x{0.0};
+  double y{0.0};
+};
+
 struct TwoWDTwoWSModuleState
 {
   double steering_position{0.0};
@@ -98,6 +114,8 @@ struct TwoWDTwoWSModuleTorque
 struct TwoWDTwoWSControllerInput
 {
   PlanarVelocity desired_local_velocity;
+  PlanarAcceleration desired_local_acceleration;
+  PlanarForce desired_local_planar_force;
   std::array<TwoWDTwoWSModuleState, 2> module_state{};
   bool have_module_state{false};
   double normal_force_per_wheel{0.0};

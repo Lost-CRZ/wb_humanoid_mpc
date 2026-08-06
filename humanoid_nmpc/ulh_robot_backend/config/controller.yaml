@@ -45,6 +45,7 @@
     friction_velocity_deadband: 0.001
     qp_steering_angle_weight: 100.0
     qp_drive_velocity_weight: 1.0
+    qp_drive_force_weight: 0.02
     qp_steering_torque_weight: 0.01
     qp_drive_torque_weight: 0.01
     steering_reverse_hysteresis_rad: 0.10

@@ -66,6 +66,7 @@ CPP_VERSION ?= -std=c++20
 PICO_PUBLISH_TF ?=
 PICO_PUBLISH_JOYSTICK ?=
 PICO_PUBLISH_BUTTON_EVENTS ?=
+MPC_INPUT_MODE ?= sliding_wheel
 
 ############################################################
 # Set flags based on configuration 
@@ -134,12 +135,13 @@ endef
 ############################################################
 # Command Line Interface
 ############################################################
-.PHONY: build-all build-debug build-release build-relwithdebinfo build \
+.PHONY: build-all build-debug build-release build-relwithdebinfo build build-ulh-mpc build-sliding-wheel-mpc \
         test-all test \
-        launch launch-ulh-mujoco launch-ulh-mujoco-pd-only launch-ulh-mujoco-mpc-pd \
+        launch launch-ulh-dummy launch-ulh-mujoco launch-ulh-mujoco-pd-only launch-ulh-mujoco-mpc-pd \
         launch-g1-dummy-sim launch-g1-sim launch-wb-g1-dummy-sim \
         launch-g1-leg-ik launch-g1-lower-posture launch-g1-full-ik \
         launch-wb-g1-ik-sqp launch-wb-g1-full-ik-sliding-sqp \
+        launch-wb-g1-full-ik-sliding-dummy \
         launch-wb-g1-full-ik-sliding-ulh-mujoco \
         launch-wb-g1-full-ik-sliding-ulh-mujoco-pd-only \
         launch-wb-g1-full-ik-sliding-ulh-mujoco-mpc-pd \
@@ -156,6 +158,11 @@ $(addprefix build-,$(PACKAGES)):
 
 build:
 	@$(if $(PKG),$(call default-build-package,$(PKG)),@echo "Please specify a package to build by setting the PKG variable. Example: make build PKG=package_name")
+
+build-ulh-mpc:
+	@$(MAKE) build PKG=humanoid_wb_mpc_ros2
+
+build-sliding-wheel-mpc: build-ulh-mpc
 
 build-debug:
 	@$(MAKE) BUILD_TYPE=Debug $(if $(PKG),build PKG=$(PKG),build-all)
@@ -243,7 +250,16 @@ launch-wb-g1-full-ik-sliding-sqp:
 	cd ${build_dir} && \
 	source ${ros_source_file} && \
 	source install/local_setup.bash && \
-	ros2 launch g1_wb_mpc full_ik_sliding_sqp.launch.py $(ARGS)
+	ros2 launch g1_wb_mpc full_ik_sliding_sqp.launch.py mpc_input_mode:=$(MPC_INPUT_MODE) $(ARGS)
+
+launch-ulh-dummy: launch-wb-g1-full-ik-sliding-dummy
+
+launch-wb-g1-full-ik-sliding-dummy:
+	cd ${build_dir} && \
+	source ${ros_source_file} && \
+	source install/local_setup.bash && \
+	ros2 launch g1_wb_mpc full_ik_sliding_sqp.launch.py mpc_input_mode:=$(MPC_INPUT_MODE) ulh_mujoco:=false \
+		$(PICO_OUTPUT_LAUNCH_ARGS) $(ARGS)
 
 launch: launch-ulh-mujoco
 
@@ -257,14 +273,14 @@ launch-wb-g1-full-ik-sliding-ulh-mujoco:
 	cd ${build_dir} && \
 	source ${ros_source_file} && \
 	source install/local_setup.bash && \
-	ros2 launch g1_wb_mpc full_ik_sliding_sqp.launch.py ulh_mujoco:=true use_sim_time:=true \
+	ros2 launch g1_wb_mpc full_ik_sliding_sqp.launch.py mpc_input_mode:=$(MPC_INPUT_MODE) ulh_mujoco:=true use_sim_time:=true \
 		$(PICO_OUTPUT_LAUNCH_ARGS) $(ARGS)
 
 launch-wb-g1-full-ik-sliding-ulh-mujoco-pd-only:
 	cd ${build_dir} && \
 	source ${ros_source_file} && \
 	source install/local_setup.bash && \
-	ros2 launch g1_wb_mpc full_ik_sliding_sqp.launch.py ulh_mujoco:=true use_sim_time:=true \
+	ros2 launch g1_wb_mpc full_ik_sliding_sqp.launch.py mpc_input_mode:=$(MPC_INPUT_MODE) ulh_mujoco:=true use_sim_time:=true \
 		ulh_mujoco_enable_mpc_command:=false ulh_mujoco_enable_feedforward:=false \
 		$(PICO_OUTPUT_LAUNCH_ARGS) $(ARGS)
 
@@ -272,7 +288,7 @@ launch-wb-g1-full-ik-sliding-ulh-mujoco-mpc-pd:
 	cd ${build_dir} && \
 	source ${ros_source_file} && \
 	source install/local_setup.bash && \
-	ros2 launch g1_wb_mpc full_ik_sliding_sqp.launch.py ulh_mujoco:=true use_sim_time:=true \
+	ros2 launch g1_wb_mpc full_ik_sliding_sqp.launch.py mpc_input_mode:=$(MPC_INPUT_MODE) ulh_mujoco:=true use_sim_time:=true \
 		ulh_mujoco_enable_mpc_command:=true ulh_mujoco_enable_feedforward:=false \
 		$(PICO_OUTPUT_LAUNCH_ARGS) $(ARGS)
 

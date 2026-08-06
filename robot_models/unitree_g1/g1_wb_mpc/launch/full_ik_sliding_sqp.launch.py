@@ -44,6 +44,13 @@ def generate_launch_description():
     )
     ld.add_action(
         DeclareLaunchArgument(
+            "mpc_input_mode",
+            default_value="sliding_wheel",
+            description="Sliding MPC input interpretation: 'sliding_wheel' reconstructs planar force from commanded acceleration; 'free_wrench' keeps the legacy free horizontal wrench input.",
+        )
+    )
+    ld.add_action(
+        DeclareLaunchArgument(
             "description_name",
             default_value=os.path.join(wheel_g1_description_dir, "urdf/wheel_g1.urdf"),
         )
@@ -387,6 +394,7 @@ def generate_launch_description():
                     "pico_velocity.deadband": ParameterValue(LaunchConfiguration("pico_velocity_deadband"), value_type=float),
                     "pico_velocity.stale_timeout_s": ParameterValue(LaunchConfiguration("pico_velocity_stale_timeout_s"), value_type=float),
                     "ik_reference.time_source": LaunchConfiguration("ik_reference_time_source"),
+                    "mpc_input_mode": LaunchConfiguration("mpc_input_mode"),
                     "use_sim_time": ParameterValue(LaunchConfiguration("use_sim_time"), value_type=bool),
                     "pico_monitor.enabled": ParameterValue(LaunchConfiguration("print_pico_in_mpc_terminal"), value_type=bool),
                     "robot.full_urdf_path": LaunchConfiguration("description_name"),
