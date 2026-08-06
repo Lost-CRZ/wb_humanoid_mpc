@@ -43,6 +43,13 @@ struct QPSolverConfig
   double qp_drive_velocity_weight{1.0};
   double qp_steering_torque_weight{0.01};
   double qp_drive_torque_weight{0.01};
+  double steering_reverse_hysteresis_rad{0.10};
+
+  bool enable_planar_velocity_projection{true};
+  double planar_vx_weight{0.2};
+  double planar_vy_weight{1.0};
+  double planar_wz_weight{0.5};
+  double planar_projection_tolerance{1.0e-6};
 };
 
 struct TwoWDTwoWSPDConfig

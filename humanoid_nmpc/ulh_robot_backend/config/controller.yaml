@@ -14,9 +14,30 @@
         max_yaw_accel: 2.5
     wheel_cmd_zero_gate:
         # When operator base command is nearly zero, hold the 2WD2WS desired
-        # local velocity at zero instead of chasing MPC contact velocity drift.
+        # local MPC velocity at zero instead of chasing MPC contact velocity drift.
+        # The contact_velocity_servo below remains active so wheel steering can
+        # still help close contact-frame posture error.
         enabled: true
         command_norm_threshold: 0.02
+    contact_velocity_servo:
+        # High-rate FK contact pose correction added above the 2WD2WS QP:
+        # corrected_contact_velocity = gated_mpc_contact_velocity + K * contact_pose_error.
+        enabled: true
+        xy_kp: 12.0
+        yaw_kp: 0.8
+        max_xy_speed: 0.50
+        max_yaw_rate: 0.60
+        deadband_xy: 0.003
+        deadband_yaw: 0.01
+    planar_velocity_projection:
+        # Weighted feasible projection before wheel-target generation. A larger
+        # weight preserves that local twist component more when wheel speed limits
+        # force the command to be reduced; vy is prioritized for lateral foot tracking.
+        enabled: true
+        vx_weight: 1.0
+        vy_weight: 1.0
+        wz_weight: 0.01
+        tolerance: 1.0e-6
 
     # Per-module state x=[theta_s, omega_s, omega_D], input u=[tau_s, tau_D].
     # Nominal first-cycle dt; threaded runtime uses consecutive simulator timestamps.
@@ -26,6 +47,7 @@
     qp_drive_velocity_weight: 1.0
     qp_steering_torque_weight: 0.01
     qp_drive_torque_weight: 0.01
+    steering_reverse_hysteresis_rad: 0.10
 
     # Small feedback correction added after QP feedforward.
     steering_feedback_kp: 0.2

@@ -40,6 +40,35 @@ double readOptionalDouble(
   return node && node[key] ? node[key].as<double>() : fallback;
 }
 
+bool readOptionalBool(
+  const YAML::Node & node,
+  const std::string & key,
+  const bool fallback)
+{
+  return node && node[key] ? node[key].as<bool>() : fallback;
+}
+
+double positiveWeight(const double weight)
+{
+  return std::isfinite(weight) && weight > kQpRegularization ? weight : kQpRegularization;
+}
+
+double positiveTolerance(const double tolerance)
+{
+  return std::isfinite(tolerance) && tolerance >= 0.0 ? tolerance : 0.0;
+}
+
+Eigen::Matrix3d wheelConstraintMatrix(const double wheel_x)
+{
+  Eigen::Matrix3d matrix = Eigen::Matrix3d::Zero();
+  matrix(0, 0) = 1.0;
+  matrix(1, 1) = 1.0;
+  matrix(1, 2) = wheel_x;
+  matrix(2, 1) = wheel_x;
+  matrix(2, 2) = wheel_x * wheel_x;
+  return matrix;
+}
+
 }  // namespace
 
 TwoWDTwoWSControllerCore::TwoWDTwoWSControllerCore(const TwoWDTwoWSControllerConfig & config)
@@ -56,6 +85,7 @@ TwoWDTwoWSControllerCore::TwoWDTwoWSControllerCore(const TwoWDTwoWSControllerCon
 void TwoWDTwoWSControllerCore::reset()
 {
   previous_steering_ = {0.0, 0.0};
+  previous_drive_direction_ = {1.0, 1.0};
   tracked_drive_velocity_ = {0.0, 0.0};
   module_qp_.cleanup();
   module_qp_initialized_ = false;
@@ -75,13 +105,24 @@ TwoWDTwoWSControllerOutput TwoWDTwoWSControllerCore::compute(
       output.limited_local_velocity.x,
       output.limited_local_velocity.y +
       output.limited_local_velocity.yaw * qp_config_.front_wheel_x,
-      previous_steering_[0], qp_config_.minimum_steering_speed),
+      input.have_module_state ? input.module_state[0].steering_position : previous_steering_[0],
+      previous_drive_direction_[0],
+      qp_config_.minimum_steering_speed,
+      qp_config_.steering_reverse_hysteresis_rad),
     solveWheel(
       output.limited_local_velocity.x,
       output.limited_local_velocity.y +
       output.limited_local_velocity.yaw * qp_config_.rear_wheel_x,
-      previous_steering_[1], qp_config_.minimum_steering_speed)};
+      input.have_module_state ? input.module_state[1].steering_position : previous_steering_[1],
+      previous_drive_direction_[1],
+      qp_config_.minimum_steering_speed,
+      qp_config_.steering_reverse_hysteresis_rad)};
   previous_steering_ = {output.wheel_target[0].steering, output.wheel_target[1].steering};
+  for (std::size_t i = 0; i < previous_drive_direction_.size(); ++i) {
+    if (std::abs(output.wheel_target[i].linear_speed) >= qp_config_.minimum_steering_speed) {
+      previous_drive_direction_[i] = signedDirection(output.wheel_target[i].linear_speed);
+    }
+  }
 
   const auto alignment_gate =
     steeringAlignmentGate(input.module_state, input.have_module_state, output.wheel_target);
@@ -135,6 +176,27 @@ double TwoWDTwoWSControllerCore::signedDirection(const double value)
   return 0.0;
 }
 
+double TwoWDTwoWSControllerCore::wheelSpeedSquared(
+  const PlanarVelocity & command,
+  const double wheel_x)
+{
+  const double lateral_velocity = command.y + command.yaw * wheel_x;
+  return command.x * command.x + lateral_velocity * lateral_velocity;
+}
+
+double TwoWDTwoWSControllerCore::weightedVelocityError(
+  const PlanarVelocity & velocity,
+  const PlanarVelocity & reference,
+  const QPSolverConfig & config)
+{
+  const double vx_error = velocity.x - reference.x;
+  const double vy_error = velocity.y - reference.y;
+  const double wz_error = velocity.yaw - reference.yaw;
+  return positiveWeight(config.planar_vx_weight) * vx_error * vx_error +
+    positiveWeight(config.planar_vy_weight) * vy_error * vy_error +
+    positiveWeight(config.planar_wz_weight) * wz_error * wz_error;
+}
+
 std::pair<double, double> TwoWDTwoWSControllerCore::velocityLimitedTorqueBounds(
   const double torque_limit,
   const double velocity_constant,
@@ -163,24 +225,47 @@ std::pair<double, double> TwoWDTwoWSControllerCore::velocityLimitedTorqueBounds(
 TwoWDTwoWSWheelTarget TwoWDTwoWSControllerCore::solveWheel(
   const double velocity_x,
   const double velocity_y,
-  const double previous_steering,
-  const double minimum_speed)
+  const double steering_reference,
+  const double previous_drive_direction,
+  const double minimum_speed,
+  const double reverse_hysteresis)
 {
   const double speed = std::hypot(velocity_x, velocity_y);
   if (speed < minimum_speed) {
-    return {previous_steering, 0.0};
+    return {steering_reference, 0.0};
   }
 
   const double heading = std::atan2(velocity_y, velocity_x);
-  const double forward_angle = unwrapNear(heading, previous_steering);
-  const double reverse_angle = unwrapNear(heading + kPi, previous_steering);
-  if (std::abs(reverse_angle - previous_steering) < std::abs(forward_angle - previous_steering)) {
+  const double forward_angle = unwrapNear(heading, steering_reference);
+  const double reverse_angle = unwrapNear(heading + kPi, steering_reference);
+  const double forward_distance = std::abs(forward_angle - steering_reference);
+  const double reverse_distance = std::abs(reverse_angle - steering_reference);
+  const double hysteresis = std::max(0.0, reverse_hysteresis);
+  const bool previous_reverse = previous_drive_direction < 0.0;
+
+  if (previous_reverse) {
+    if (forward_distance + hysteresis < reverse_distance) {
+      return {forward_angle, speed};
+    }
+    return {reverse_angle, -speed};
+  }
+
+  if (reverse_distance + hysteresis < forward_distance) {
     return {reverse_angle, -speed};
   }
   return {forward_angle, speed};
 }
 
 PlanarVelocity TwoWDTwoWSControllerCore::limitLocalVelocity(
+  const PlanarVelocity & command) const
+{
+  if (qp_config_.enable_planar_velocity_projection) {
+    return projectLocalVelocityWeighted(command);
+  }
+  return uniformLimitLocalVelocity(command);
+}
+
+PlanarVelocity TwoWDTwoWSControllerCore::uniformLimitLocalVelocity(
   const PlanarVelocity & command) const
 {
   PlanarVelocity output = command;
@@ -197,6 +282,240 @@ PlanarVelocity TwoWDTwoWSControllerCore::limitLocalVelocity(
     output.yaw *= scale;
   }
   return output;
+}
+
+PlanarVelocity TwoWDTwoWSControllerCore::projectLocalVelocityWeighted(
+  const PlanarVelocity & command) const
+{
+  if (isLocalVelocityFeasible(command, qp_config_.planar_projection_tolerance)) {
+    return command;
+  }
+
+  const PlanarVelocity fallback = uniformLimitLocalVelocity(command);
+  PlanarVelocity best = fallback;
+  double best_cost = weightedVelocityError(best, command, qp_config_);
+
+  PlanarVelocity candidate;
+  if (solveSingleActiveProjection(command, true, candidate) &&
+    weightedVelocityError(candidate, command, qp_config_) < best_cost)
+  {
+    best = candidate;
+    best_cost = weightedVelocityError(best, command, qp_config_);
+  }
+
+  if (solveSingleActiveProjection(command, false, candidate) &&
+    weightedVelocityError(candidate, command, qp_config_) < best_cost)
+  {
+    best = candidate;
+    best_cost = weightedVelocityError(best, command, qp_config_);
+  }
+
+  if (solveBothActiveProjection(command, candidate) &&
+    weightedVelocityError(candidate, command, qp_config_) < best_cost)
+  {
+    best = candidate;
+  }
+
+  return best;
+}
+
+bool TwoWDTwoWSControllerCore::isLocalVelocityFeasible(
+  const PlanarVelocity & command,
+  const double tolerance) const
+{
+  const double max_linear_speed = qp_config_.max_drive_velocity * qp_config_.wheel_radius;
+  const double max_speed_squared = max_linear_speed * max_linear_speed;
+  const double allowed_error = positiveTolerance(tolerance);
+  return wheelSpeedSquared(command, qp_config_.front_wheel_x) <= max_speed_squared + allowed_error &&
+    wheelSpeedSquared(command, qp_config_.rear_wheel_x) <= max_speed_squared + allowed_error;
+}
+
+bool TwoWDTwoWSControllerCore::projectVelocityWithMultipliers(
+  const PlanarVelocity & command,
+  const double front_multiplier,
+  const double rear_multiplier,
+  PlanarVelocity & result) const
+{
+  if (front_multiplier < 0.0 || rear_multiplier < 0.0) {
+    return false;
+  }
+
+  Eigen::Matrix3d weights = Eigen::Matrix3d::Zero();
+  weights(0, 0) = positiveWeight(qp_config_.planar_vx_weight);
+  weights(1, 1) = positiveWeight(qp_config_.planar_vy_weight);
+  weights(2, 2) = positiveWeight(qp_config_.planar_wz_weight);
+
+  const Eigen::Matrix3d front_constraint = wheelConstraintMatrix(qp_config_.front_wheel_x);
+  const Eigen::Matrix3d rear_constraint = wheelConstraintMatrix(qp_config_.rear_wheel_x);
+  const Eigen::Matrix3d system =
+    weights + front_multiplier * front_constraint + rear_multiplier * rear_constraint;
+
+  Eigen::Vector3d desired;
+  desired << command.x, command.y, command.yaw;
+  const Eigen::Vector3d rhs = weights * desired;
+  const Eigen::LDLT<Eigen::Matrix3d> solver(system);
+  if (solver.info() != Eigen::Success) {
+    return false;
+  }
+
+  const Eigen::Vector3d projected = solver.solve(rhs);
+  if (!projected.allFinite()) {
+    return false;
+  }
+
+  result.x = projected.x();
+  result.y = projected.y();
+  result.yaw = projected.z();
+  return true;
+}
+
+bool TwoWDTwoWSControllerCore::solveSingleActiveProjection(
+  const PlanarVelocity & command,
+  const bool front_active,
+  PlanarVelocity & result) const
+{
+  const double active_wheel_x = front_active ? qp_config_.front_wheel_x : qp_config_.rear_wheel_x;
+  const double max_linear_speed = qp_config_.max_drive_velocity * qp_config_.wheel_radius;
+  const double max_speed_squared = max_linear_speed * max_linear_speed;
+  const double tolerance = positiveTolerance(qp_config_.planar_projection_tolerance);
+
+  double high = 1.0;
+  PlanarVelocity candidate;
+  for (std::size_t i = 0; i < 80; ++i) {
+    const bool solved = front_active ?
+      projectVelocityWithMultipliers(command, high, 0.0, candidate) :
+      projectVelocityWithMultipliers(command, 0.0, high, candidate);
+    if (!solved) {
+      return false;
+    }
+    if (wheelSpeedSquared(candidate, active_wheel_x) <= max_speed_squared) {
+      break;
+    }
+    high *= 2.0;
+    if (!std::isfinite(high)) {
+      return false;
+    }
+  }
+  if (wheelSpeedSquared(candidate, active_wheel_x) > max_speed_squared + tolerance) {
+    return false;
+  }
+  result = candidate;
+
+  double low = 0.0;
+  for (std::size_t i = 0; i < 80; ++i) {
+    const double mid = 0.5 * (low + high);
+    const bool solved = front_active ?
+      projectVelocityWithMultipliers(command, mid, 0.0, candidate) :
+      projectVelocityWithMultipliers(command, 0.0, mid, candidate);
+    if (!solved) {
+      return false;
+    }
+    if (wheelSpeedSquared(candidate, active_wheel_x) > max_speed_squared) {
+      low = mid;
+    } else {
+      high = mid;
+      result = candidate;
+    }
+  }
+
+  return isLocalVelocityFeasible(result, tolerance);
+}
+
+bool TwoWDTwoWSControllerCore::solveBothActiveProjection(
+  const PlanarVelocity & command,
+  PlanarVelocity & result) const
+{
+  const double max_linear_speed = qp_config_.max_drive_velocity * qp_config_.wheel_radius;
+  const double max_speed_squared = max_linear_speed * max_linear_speed;
+  const double tolerance = positiveTolerance(qp_config_.planar_projection_tolerance);
+
+  double front_multiplier = 1.0;
+  double rear_multiplier = 1.0;
+  PlanarVelocity candidate;
+  if (!projectVelocityWithMultipliers(command, front_multiplier, rear_multiplier, candidate)) {
+    return false;
+  }
+
+  double residual_norm = std::numeric_limits<double>::infinity();
+  for (std::size_t i = 0; i < 40; ++i) {
+    Eigen::Vector2d residual;
+    residual << wheelSpeedSquared(candidate, qp_config_.front_wheel_x) - max_speed_squared,
+      wheelSpeedSquared(candidate, qp_config_.rear_wheel_x) - max_speed_squared;
+    residual_norm = residual.norm();
+    if (residual_norm <= tolerance) {
+      result = candidate;
+      return isLocalVelocityFeasible(result, tolerance);
+    }
+
+    Eigen::Matrix3d weights = Eigen::Matrix3d::Zero();
+    weights(0, 0) = positiveWeight(qp_config_.planar_vx_weight);
+    weights(1, 1) = positiveWeight(qp_config_.planar_vy_weight);
+    weights(2, 2) = positiveWeight(qp_config_.planar_wz_weight);
+    const Eigen::Matrix3d front_constraint = wheelConstraintMatrix(qp_config_.front_wheel_x);
+    const Eigen::Matrix3d rear_constraint = wheelConstraintMatrix(qp_config_.rear_wheel_x);
+    const Eigen::Matrix3d system =
+      weights + front_multiplier * front_constraint + rear_multiplier * rear_constraint;
+    const Eigen::LDLT<Eigen::Matrix3d> solver(system);
+    if (solver.info() != Eigen::Success) {
+      return false;
+    }
+
+    Eigen::Vector3d candidate_vector;
+    candidate_vector << candidate.x, candidate.y, candidate.yaw;
+    const Eigen::Vector3d front_du = -solver.solve(front_constraint * candidate_vector);
+    const Eigen::Vector3d rear_du = -solver.solve(rear_constraint * candidate_vector);
+    if (!front_du.allFinite() || !rear_du.allFinite()) {
+      return false;
+    }
+
+    Eigen::Matrix2d jacobian;
+    jacobian(0, 0) = 2.0 * candidate_vector.dot(front_constraint * front_du);
+    jacobian(0, 1) = 2.0 * candidate_vector.dot(front_constraint * rear_du);
+    jacobian(1, 0) = 2.0 * candidate_vector.dot(rear_constraint * front_du);
+    jacobian(1, 1) = 2.0 * candidate_vector.dot(rear_constraint * rear_du);
+    const Eigen::FullPivLU<Eigen::Matrix2d> jacobian_solver(jacobian);
+    if (!jacobian_solver.isInvertible()) {
+      return false;
+    }
+
+    const Eigen::Vector2d step = jacobian_solver.solve(residual);
+    if (!step.allFinite()) {
+      return false;
+    }
+
+    bool accepted = false;
+    double damping = 1.0;
+    for (std::size_t j = 0; j < 12; ++j) {
+      const double next_front_multiplier = std::max(0.0, front_multiplier - damping * step.x());
+      const double next_rear_multiplier = std::max(0.0, rear_multiplier - damping * step.y());
+      PlanarVelocity next_candidate;
+      if (!projectVelocityWithMultipliers(
+          command, next_front_multiplier, next_rear_multiplier, next_candidate))
+      {
+        damping *= 0.5;
+        continue;
+      }
+
+      Eigen::Vector2d next_residual;
+      next_residual << wheelSpeedSquared(next_candidate, qp_config_.front_wheel_x) - max_speed_squared,
+        wheelSpeedSquared(next_candidate, qp_config_.rear_wheel_x) - max_speed_squared;
+      if (next_residual.norm() < residual_norm) {
+        front_multiplier = next_front_multiplier;
+        rear_multiplier = next_rear_multiplier;
+        candidate = next_candidate;
+        accepted = true;
+        break;
+      }
+      damping *= 0.5;
+    }
+
+    if (!accepted) {
+      return false;
+    }
+  }
+
+  result = candidate;
+  return isLocalVelocityFeasible(result, tolerance);
 }
 
 std::array<double, 2> TwoWDTwoWSControllerCore::steeringAlignmentGate(
@@ -328,7 +647,7 @@ TwoWDTwoWSModuleTorque TwoWDTwoWSControllerCore::solveModuleQP(
   torque.steering_feedforward = solution[0];
   torque.drive_feedforward = solution[1];
   torque.steering_feedback = steering_pd_.compute(
-    desired_steering, state.steering_position, 0.0, state.steering_velocity);
+    steering_target, state.steering_position, 0.0, state.steering_velocity);
   torque.drive_feedback = drive_pd_.compute(
     desired_drive_velocity, state.drive_velocity, 0.0, 0.0);
   torque.steering_command = std::clamp(
@@ -497,6 +816,32 @@ TwoWDTwoWSController::RuntimeConfig TwoWDTwoWSController::loadConfig(
   qp.qp_drive_torque_weight =
     readOptionalDouble(
     controller, "qp_drive_torque_weight", qp.qp_drive_torque_weight);
+  qp.steering_reverse_hysteresis_rad =
+    readOptionalDouble(
+    controller, "steering_reverse_hysteresis_rad", qp.steering_reverse_hysteresis_rad);
+  const auto projection = controller["planar_velocity_projection"];
+  if (projection) {
+    qp.enable_planar_velocity_projection =
+      readOptionalBool(projection, "enabled", qp.enable_planar_velocity_projection);
+    qp.planar_vx_weight =
+      readOptionalDouble(projection, "vx_weight", qp.planar_vx_weight);
+    qp.planar_vy_weight =
+      readOptionalDouble(projection, "vy_weight", qp.planar_vy_weight);
+    qp.planar_wz_weight =
+      readOptionalDouble(projection, "wz_weight", qp.planar_wz_weight);
+    qp.planar_projection_tolerance =
+      readOptionalDouble(projection, "tolerance", qp.planar_projection_tolerance);
+  }
+  qp.enable_planar_velocity_projection =
+    readOptionalBool(controller, "planar_velocity_projection_enabled", qp.enable_planar_velocity_projection);
+  qp.planar_vx_weight =
+    readOptionalDouble(controller, "planar_velocity_projection_vx_weight", qp.planar_vx_weight);
+  qp.planar_vy_weight =
+    readOptionalDouble(controller, "planar_velocity_projection_vy_weight", qp.planar_vy_weight);
+  qp.planar_wz_weight =
+    readOptionalDouble(controller, "planar_velocity_projection_wz_weight", qp.planar_wz_weight);
+  qp.planar_projection_tolerance =
+    readOptionalDouble(controller, "planar_velocity_projection_tolerance", qp.planar_projection_tolerance);
 
   auto & pd = loaded.controller.pd;
   pd.steering = PDJointConfig{

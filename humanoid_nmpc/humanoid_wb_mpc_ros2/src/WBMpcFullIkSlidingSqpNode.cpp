@@ -270,6 +270,16 @@ struct WheelCommandZeroGateConfig {
   double commandNormThreshold = 0.02;
 };
 
+struct ContactVelocityServoConfig {
+  bool enabled = true;
+  double xyKp = 1.0;
+  double yawKp = 1.0;
+  double maxXySpeed = 0.20;
+  double maxYawRate = 0.60;
+  double deadbandXy = 0.003;
+  double deadbandYaw = 0.01;
+};
+
 struct PlanarVelocityCommandFilterState {
   ulh_robot_backend::PlanarVelocity velocity;
   bool initialized = false;
@@ -394,6 +404,28 @@ LoadedUlhQpConfig loadUlhQpConfig(const std::string& controllerPath, const std::
   qp.qp_drive_velocity_weight = readOptionalDouble(controllerNode, "qp_drive_velocity_weight", qp.qp_drive_velocity_weight);
   qp.qp_steering_torque_weight = readOptionalDouble(controllerNode, "qp_steering_torque_weight", qp.qp_steering_torque_weight);
   qp.qp_drive_torque_weight = readOptionalDouble(controllerNode, "qp_drive_torque_weight", qp.qp_drive_torque_weight);
+  qp.steering_reverse_hysteresis_rad =
+      readOptionalDouble(controllerNode, "steering_reverse_hysteresis_rad", qp.steering_reverse_hysteresis_rad);
+  const YAML::Node projectionNode = controllerNode["planar_velocity_projection"];
+  if (projectionNode) {
+    qp.enable_planar_velocity_projection =
+        readOptionalBool(projectionNode, "enabled", qp.enable_planar_velocity_projection);
+    qp.planar_vx_weight = readOptionalDouble(projectionNode, "vx_weight", qp.planar_vx_weight);
+    qp.planar_vy_weight = readOptionalDouble(projectionNode, "vy_weight", qp.planar_vy_weight);
+    qp.planar_wz_weight = readOptionalDouble(projectionNode, "wz_weight", qp.planar_wz_weight);
+    qp.planar_projection_tolerance =
+        readOptionalDouble(projectionNode, "tolerance", qp.planar_projection_tolerance);
+  }
+  qp.enable_planar_velocity_projection =
+      readOptionalBool(controllerNode, "planar_velocity_projection_enabled", qp.enable_planar_velocity_projection);
+  qp.planar_vx_weight =
+      readOptionalDouble(controllerNode, "planar_velocity_projection_vx_weight", qp.planar_vx_weight);
+  qp.planar_vy_weight =
+      readOptionalDouble(controllerNode, "planar_velocity_projection_vy_weight", qp.planar_vy_weight);
+  qp.planar_wz_weight =
+      readOptionalDouble(controllerNode, "planar_velocity_projection_wz_weight", qp.planar_wz_weight);
+  qp.planar_projection_tolerance =
+      readOptionalDouble(controllerNode, "planar_velocity_projection_tolerance", qp.planar_projection_tolerance);
 
   auto& pd = loadedConfig.controllerConfig.pd;
   pd.steering = ulh_robot_backend::PDJointConfig{
@@ -447,6 +479,35 @@ WheelCommandZeroGateConfig loadWheelCommandZeroGateConfig(const std::string& con
   config.enabled = readOptionalBool(controllerNode, "wheel_cmd_zero_gate_enabled", config.enabled);
   config.commandNormThreshold =
       readOptionalDouble(controllerNode, "wheel_cmd_zero_gate_command_norm_threshold", config.commandNormThreshold);
+  return config;
+}
+
+ContactVelocityServoConfig loadContactVelocityServoConfig(const std::string& controllerPath, const ContactVelocityServoConfig& fallback) {
+  const YAML::Node root = YAML::LoadFile(controllerPath);
+  const YAML::Node controllerNode =
+      root["2WD2WSQPController"] ? root["2WD2WSQPController"] : root["velocity_controller"]["ros__parameters"];
+  if (!controllerNode) {
+    return fallback;
+  }
+
+  ContactVelocityServoConfig config = fallback;
+  const YAML::Node servoNode = controllerNode["contact_velocity_servo"];
+  if (servoNode) {
+    config.enabled = readOptionalBool(servoNode, "enabled", config.enabled);
+    config.xyKp = readOptionalDouble(servoNode, "xy_kp", config.xyKp);
+    config.yawKp = readOptionalDouble(servoNode, "yaw_kp", config.yawKp);
+    config.maxXySpeed = readOptionalDouble(servoNode, "max_xy_speed", config.maxXySpeed);
+    config.maxYawRate = readOptionalDouble(servoNode, "max_yaw_rate", config.maxYawRate);
+    config.deadbandXy = readOptionalDouble(servoNode, "deadband_xy", config.deadbandXy);
+    config.deadbandYaw = readOptionalDouble(servoNode, "deadband_yaw", config.deadbandYaw);
+  }
+  config.enabled = readOptionalBool(controllerNode, "contact_velocity_servo_enabled", config.enabled);
+  config.xyKp = readOptionalDouble(controllerNode, "contact_velocity_servo_xy_kp", config.xyKp);
+  config.yawKp = readOptionalDouble(controllerNode, "contact_velocity_servo_yaw_kp", config.yawKp);
+  config.maxXySpeed = readOptionalDouble(controllerNode, "contact_velocity_servo_max_xy_speed", config.maxXySpeed);
+  config.maxYawRate = readOptionalDouble(controllerNode, "contact_velocity_servo_max_yaw_rate", config.maxYawRate);
+  config.deadbandXy = readOptionalDouble(controllerNode, "contact_velocity_servo_deadband_xy", config.deadbandXy);
+  config.deadbandYaw = readOptionalDouble(controllerNode, "contact_velocity_servo_deadband_yaw", config.deadbandYaw);
   return config;
 }
 
@@ -1076,6 +1137,7 @@ class UlhIntegratedMpcMujocoLoop final {
     bool initializeQposFromPdDefaults = true;
     PlanarVelocityCommandFilterConfig wheelCommandFilter;
     WheelCommandZeroGateConfig wheelCommandZeroGate;
+    ContactVelocityServoConfig contactVelocityServo;
     std::string jointStatesTopic = "joint_states";
     std::string worldFrame = "world";
     std::string baseFrame = "pelvis";
@@ -1114,6 +1176,7 @@ class UlhIntegratedMpcMujocoLoop final {
     }
     validateWheelCommandFilterConfig();
     validateWheelCommandZeroGateConfig();
+    validateContactVelocityServoConfig();
     validateMpcTrajectoryVisualizationConfig();
     validateWheelVelocityFrames();
     initializeJointMaps();
@@ -1196,7 +1259,33 @@ class UlhIntegratedMpcMujocoLoop final {
   struct PolicySample {
     vector_t state;
     vector_t input;
+    double time = 0.0;
     bool fromPolicy = false;
+  };
+
+  struct ContactTwistWorld {
+    vector3_t linear = vector3_t::Zero();
+    vector3_t angular = vector3_t::Zero();
+  };
+
+  struct ContactPosePlanar {
+    vector2_t xy = vector2_t::Zero();
+    double yaw = 0.0;
+  };
+
+  struct ContactServoOutput {
+    ContactTwistWorld correction;
+    vector2_t positionError = vector2_t::Zero();
+    double yawError = 0.0;
+    bool targetAvailable = false;
+    bool active = false;
+  };
+
+  struct WheelContactCommand {
+    ulh_robot_backend::PlanarVelocity rawLocal;
+    ulh_robot_backend::PlanarVelocity servoLocal;
+    ulh_robot_backend::PlanarVelocity correctedLocal;
+    ContactServoOutput servo;
   };
 
   struct TorqueComponents {
@@ -1259,6 +1348,21 @@ class UlhIntegratedMpcMujocoLoop final {
         (!std::isfinite(config_.wheelCommandZeroGate.commandNormThreshold) ||
          config_.wheelCommandZeroGate.commandNormThreshold < 0.0)) {
       throw std::runtime_error("ulh_mujoco.wheel_cmd_zero_gate.command_norm_threshold must be non-negative and finite");
+    }
+  }
+
+  void validateContactVelocityServoConfig() const {
+    const auto& servo = config_.contactVelocityServo;
+    if (!servo.enabled) {
+      return;
+    }
+    if (!std::isfinite(servo.xyKp) || servo.xyKp < 0.0 ||
+        !std::isfinite(servo.yawKp) || servo.yawKp < 0.0 ||
+        !std::isfinite(servo.maxXySpeed) || servo.maxXySpeed < 0.0 ||
+        !std::isfinite(servo.maxYawRate) || servo.maxYawRate < 0.0 ||
+        !std::isfinite(servo.deadbandXy) || servo.deadbandXy < 0.0 ||
+        !std::isfinite(servo.deadbandYaw) || servo.deadbandYaw < 0.0) {
+      throw std::runtime_error("ulh_mujoco.contact_velocity_servo contains an invalid value");
     }
   }
 
@@ -1414,14 +1518,15 @@ class UlhIntegratedMpcMujocoLoop final {
 
   PolicySample samplePolicy() {
     PolicySample sample;
+    sample.time = currentObservation_.time + config_.policyLookahead;
     if (mpcMrtInterface_.initialPolicyReceived()) {
       size_t policyMode = 0;
-      mpcMrtInterface_.evaluatePolicy(currentObservation_.time + config_.policyLookahead, currentObservation_.state, sample.state, sample.input,
-                                      policyMode);
+      mpcMrtInterface_.evaluatePolicy(sample.time, currentObservation_.state, sample.state, sample.input, policyMode);
       sample.fromPolicy = true;
       return sample;
     }
 
+    sample.time = currentObservation_.time;
     sample.state = currentObservation_.state;
     sample.input = weightCompensatingInput(interface_.getPinocchioInterface(), {true, true}, mpcRobotModel_);
     sample.fromPolicy = false;
@@ -1599,26 +1704,23 @@ class UlhIntegratedMpcMujocoLoop final {
     const vector4_t externalBaseCommand = fullIkReferencePtr_->latestBaseVelocityCommand();
     const bool gateWheelVelocity = shouldGateWheelVelocity(externalBaseCommand);
 
-    const ulh_robot_backend::PlanarVelocity rawLeftVelocity =
-        mpcContactVelocityInWheelLocalFrame(policy, config_.leftContactFrame, config_.leftWheelLocalFrame);
-    const ulh_robot_backend::PlanarVelocity rawRightVelocity =
-        mpcContactVelocityInWheelLocalFrame(policy, config_.rightContactFrame, config_.rightWheelLocalFrame);
-    const ulh_robot_backend::PlanarVelocity commandedLeftVelocity =
-        gateWheelVelocity ? ulh_robot_backend::PlanarVelocity{} : rawLeftVelocity;
-    const ulh_robot_backend::PlanarVelocity commandedRightVelocity =
-        gateWheelVelocity ? ulh_robot_backend::PlanarVelocity{} : rawRightVelocity;
+    const WheelContactCommand leftContactCommand =
+        makeWheelContactCommand(policy, currentObservation_.state, config_.leftContactFrame, config_.leftWheelLocalFrame, gateWheelVelocity);
+    const WheelContactCommand rightContactCommand =
+        makeWheelContactCommand(policy, currentObservation_.state, config_.rightContactFrame, config_.rightWheelLocalFrame, gateWheelVelocity);
 
     const ulh_robot_backend::PlanarVelocity leftVelocity =
-        filterWheelVelocity(commandedLeftVelocity, leftWheelCommandFilter_, dt);
+        filterWheelVelocity(leftContactCommand.correctedLocal, leftWheelCommandFilter_, dt);
     const ulh_robot_backend::PlanarVelocity rightVelocity =
-        filterWheelVelocity(commandedRightVelocity, rightWheelCommandFilter_, dt);
-    printWheelCommandDiagnostic(
-        observationTime, externalBaseCommand, gateWheelVelocity, rawLeftVelocity, rawRightVelocity, leftVelocity, rightVelocity);
+        filterWheelVelocity(rightContactCommand.correctedLocal, rightWheelCommandFilter_, dt);
 
     const auto leftInput = makeWheelInput(jointStates, stateIndexByName, leftSteeringJoints_, leftDriveJoints_, leftVelocity, dt);
     const auto rightInput = makeWheelInput(jointStates, stateIndexByName, rightSteeringJoints_, rightDriveJoints_, rightVelocity, dt);
     const auto leftOutput = leftWheelController_.compute(leftInput);
     const auto rightOutput = rightWheelController_.compute(rightInput);
+    printWheelCommandDiagnostic(
+        observationTime, externalBaseCommand, gateWheelVelocity, leftContactCommand, rightContactCommand, leftVelocity, rightVelocity,
+        leftInput, rightInput, leftOutput, rightOutput);
     writeWheelOutput(leftOutput, leftSteeringJoints_, leftDriveJoints_, command, components);
     writeWheelOutput(rightOutput, rightSteeringJoints_, rightDriveJoints_, command, components);
   }
@@ -1634,26 +1736,104 @@ class UlhIntegratedMpcMujocoLoop final {
   void printWheelCommandDiagnostic(double observationTime,
                                    const vector4_t& externalBaseCommand,
                                    bool gateWheelVelocity,
-                                   const ulh_robot_backend::PlanarVelocity& rawLeftVelocity,
-                                   const ulh_robot_backend::PlanarVelocity& rawRightVelocity,
+                                   const WheelContactCommand& leftContactCommand,
+                                   const WheelContactCommand& rightContactCommand,
                                    const ulh_robot_backend::PlanarVelocity& leftVelocity,
-                                   const ulh_robot_backend::PlanarVelocity& rightVelocity) const {
+                                   const ulh_robot_backend::PlanarVelocity& rightVelocity,
+                                   const ulh_robot_backend::TwoWDTwoWSControllerInput& leftInput,
+                                   const ulh_robot_backend::TwoWDTwoWSControllerInput& rightInput,
+                                   const ulh_robot_backend::TwoWDTwoWSControllerOutput& leftOutput,
+                                   const ulh_robot_backend::TwoWDTwoWSControllerOutput& rightOutput) const {
     if (!std::isfinite(observationTime) || observationTime - lastWheelCommandDiagnosticTime_ < 1.0) {
       return;
     }
+    const ulh_robot_backend::PlanarVelocity& projectedLeftVelocity = leftOutput.limited_local_velocity;
+    const ulh_robot_backend::PlanarVelocity& projectedRightVelocity = rightOutput.limited_local_velocity;
+    const std::array<double, 2> leftSteeringError = steeringErrors(leftInput, leftOutput);
+    const std::array<double, 2> rightSteeringError = steeringErrors(rightInput, rightOutput);
+
     lastWheelCommandDiagnosticTime_ = observationTime;
     RCLCPP_INFO(node_->get_logger(),
                 "wheel cmd gate: t=%.3f external_norm=%.4f gate=%s "
-                "raw_left=(%.3f %.3f %.3f) raw_right=(%.3f %.3f %.3f) filtered_left=(%.3f %.3f %.3f) filtered_right=(%.3f %.3f %.3f)",
+                "raw_left=(%.3f %.3f %.3f) raw_right=(%.3f %.3f %.3f) "
+                "servo_left=(%.3f %.3f %.3f) servo_right=(%.3f %.3f %.3f) "
+                "corrected_left=(%.3f %.3f %.3f) corrected_right=(%.3f %.3f %.3f) "
+                "filtered_left=(%.3f %.3f %.3f) filtered_right=(%.3f %.3f %.3f) "
+                "projected_left=(%.3f %.3f %.3f) projected_right=(%.3f %.3f %.3f)",
                 observationTime, planarCommandNorm(externalBaseCommand), gateWheelVelocity ? "on" : "off",
-                rawLeftVelocity.x, rawLeftVelocity.y, rawLeftVelocity.yaw,
-                rawRightVelocity.x, rawRightVelocity.y, rawRightVelocity.yaw,
+                leftContactCommand.rawLocal.x, leftContactCommand.rawLocal.y, leftContactCommand.rawLocal.yaw,
+                rightContactCommand.rawLocal.x, rightContactCommand.rawLocal.y, rightContactCommand.rawLocal.yaw,
+                leftContactCommand.servoLocal.x, leftContactCommand.servoLocal.y, leftContactCommand.servoLocal.yaw,
+                rightContactCommand.servoLocal.x, rightContactCommand.servoLocal.y, rightContactCommand.servoLocal.yaw,
+                leftContactCommand.correctedLocal.x, leftContactCommand.correctedLocal.y, leftContactCommand.correctedLocal.yaw,
+                rightContactCommand.correctedLocal.x, rightContactCommand.correctedLocal.y, rightContactCommand.correctedLocal.yaw,
                 leftVelocity.x, leftVelocity.y, leftVelocity.yaw,
-                rightVelocity.x, rightVelocity.y, rightVelocity.yaw);
+                rightVelocity.x, rightVelocity.y, rightVelocity.yaw,
+                projectedLeftVelocity.x, projectedLeftVelocity.y, projectedLeftVelocity.yaw,
+                projectedRightVelocity.x, projectedRightVelocity.y, projectedRightVelocity.yaw);
+    RCLCPP_INFO(node_->get_logger(),
+                "wheel servo/projection: left_err=(%.4f %.4f %.4f active=%s target=%s) "
+                "right_err=(%.4f %.4f %.4f active=%s target=%s) "
+                "left_delta=(%.3f %.3f %.3f) right_delta=(%.3f %.3f %.3f) "
+                "ratio raw=(%.3f %.3f) corrected=(%.3f %.3f) filtered=(%.3f %.3f) projected=(%.3f %.3f)",
+                leftContactCommand.servo.positionError.x(),
+                leftContactCommand.servo.positionError.y(),
+                leftContactCommand.servo.yawError,
+                leftContactCommand.servo.active ? "yes" : "no",
+                leftContactCommand.servo.targetAvailable ? "yes" : "no",
+                rightContactCommand.servo.positionError.x(),
+                rightContactCommand.servo.positionError.y(),
+                rightContactCommand.servo.yawError,
+                rightContactCommand.servo.active ? "yes" : "no",
+                rightContactCommand.servo.targetAvailable ? "yes" : "no",
+                projectedLeftVelocity.x - leftVelocity.x,
+                projectedLeftVelocity.y - leftVelocity.y,
+                projectedLeftVelocity.yaw - leftVelocity.yaw,
+                projectedRightVelocity.x - rightVelocity.x,
+                projectedRightVelocity.y - rightVelocity.y,
+                projectedRightVelocity.yaw - rightVelocity.yaw,
+                maxWheelSpeedRatio(leftContactCommand.rawLocal), maxWheelSpeedRatio(rightContactCommand.rawLocal),
+                maxWheelSpeedRatio(leftContactCommand.correctedLocal), maxWheelSpeedRatio(rightContactCommand.correctedLocal),
+                maxWheelSpeedRatio(leftVelocity), maxWheelSpeedRatio(rightVelocity),
+                maxWheelSpeedRatio(projectedLeftVelocity), maxWheelSpeedRatio(projectedRightVelocity));
+    RCLCPP_INFO(node_->get_logger(),
+                "wheel steering: left_target=(%.3f %.3f) left_error=(%.3f %.3f) "
+                "right_target=(%.3f %.3f) right_error=(%.3f %.3f)",
+                leftOutput.wheel_target[0].steering,
+                leftOutput.wheel_target[1].steering,
+                leftSteeringError[0],
+                leftSteeringError[1],
+                rightOutput.wheel_target[0].steering,
+                rightOutput.wheel_target[1].steering,
+                rightSteeringError[0],
+                rightSteeringError[1]);
   }
 
   static double planarCommandNorm(const vector4_t& command) {
     return std::sqrt(command(0) * command(0) + command(1) * command(1) + command(3) * command(3));
+  }
+
+  double maxWheelSpeedRatio(const ulh_robot_backend::PlanarVelocity& velocity) const {
+    const auto& qp = qpConfig_.controllerConfig.qp;
+    const double maxLinearSpeed = qp.max_drive_velocity * qp.wheel_radius;
+    if (maxLinearSpeed <= 0.0 || !std::isfinite(maxLinearSpeed)) {
+      return std::numeric_limits<double>::infinity();
+    }
+    const double frontLateral = velocity.y + velocity.yaw * qp.front_wheel_x;
+    const double rearLateral = velocity.y + velocity.yaw * qp.rear_wheel_x;
+    const double frontSpeed = std::hypot(velocity.x, frontLateral);
+    const double rearSpeed = std::hypot(velocity.x, rearLateral);
+    return std::max(frontSpeed, rearSpeed) / maxLinearSpeed;
+  }
+
+  static std::array<double, 2> steeringErrors(const ulh_robot_backend::TwoWDTwoWSControllerInput& input,
+                                             const ulh_robot_backend::TwoWDTwoWSControllerOutput& output) {
+    if (!input.have_module_state) {
+      return {0.0, 0.0};
+    }
+    return {
+        wrapAngle(output.wheel_target[0].steering - input.module_state[0].steering_position),
+        wrapAngle(output.wheel_target[1].steering - input.module_state[1].steering_position)};
   }
 
   ulh_robot_backend::PlanarVelocity filterWheelVelocity(
@@ -1706,34 +1886,150 @@ class UlhIntegratedMpcMujocoLoop final {
     return dt / (rc + dt);
   }
 
-  ulh_robot_backend::PlanarVelocity mpcContactVelocityInWheelLocalFrame(const PolicySample& policy,
-                                                                               const std::string& contactFrameName,
-                                                                               const std::string& wheelLocalFrameName) {
+  WheelContactCommand makeWheelContactCommand(const PolicySample& policy,
+                                              const vector_t& measuredState,
+                                              const std::string& contactFrameName,
+                                              const std::string& wheelLocalFrameName,
+                                              bool gateMpcVelocity) {
+    const ContactTwistWorld rawTwistWorld = mpcContactTwistInWorld(policy, contactFrameName);
+    const ContactServoOutput servo = contactVelocityServoCorrection(policy.time, measuredState, contactFrameName);
+    const ContactTwistWorld rawCommandTwistWorld = gateMpcVelocity ? ContactTwistWorld{} : rawTwistWorld;
+    const ContactTwistWorld correctedTwistWorld =
+        addContactTwists(rawCommandTwistWorld, servo.correction);
+
+    WheelContactCommand command;
+    command.rawLocal = contactTwistInMeasuredWheelLocalFrame(rawTwistWorld, measuredState, contactFrameName, wheelLocalFrameName);
+    command.servoLocal = contactTwistInMeasuredWheelLocalFrame(servo.correction, measuredState, contactFrameName, wheelLocalFrameName);
+    command.correctedLocal = contactTwistInMeasuredWheelLocalFrame(correctedTwistWorld, measuredState, contactFrameName, wheelLocalFrameName);
+    command.servo = servo;
+    return command;
+  }
+
+  ContactServoOutput contactVelocityServoCorrection(double targetTime,
+                                                    const vector_t& measuredState,
+                                                    const std::string& contactFrameName) {
+    ContactServoOutput output;
+    if (!config_.contactVelocityServo.enabled) {
+      return output;
+    }
+    if (!mpcMrtInterface_.initialPolicyReceived()) {
+      return output;
+    }
+
+    const CommandData& commandData = mpcMrtInterface_.getCommand();
+    const TargetTrajectories& targetTrajectories = commandData.mpcTargetTrajectories_;
+    if (targetTrajectories.stateTrajectory.empty()) {
+      return output;
+    }
+
+    const vector_t targetState = targetTrajectories.getDesiredState(targetTime);
+    const ContactPosePlanar targetPose = contactPosePlanar(targetState, contactFrameName);
+    const ContactPosePlanar measuredPose = contactPosePlanar(measuredState, contactFrameName);
+
+    output.targetAvailable = true;
+    output.positionError = targetPose.xy - measuredPose.xy;
+    output.yawError = wrapAngle(targetPose.yaw - measuredPose.yaw);
+
+    const auto& servo = config_.contactVelocityServo;
+    const vector2_t xyCommand = boundedXyServoVelocity(output.positionError, servo.xyKp, servo.deadbandXy, servo.maxXySpeed);
+    const double yawCommand = boundedYawServoVelocity(output.yawError, servo.yawKp, servo.deadbandYaw, servo.maxYawRate);
+
+    output.correction.linear.x() = xyCommand.x();
+    output.correction.linear.y() = xyCommand.y();
+    output.correction.angular.z() = yawCommand;
+    output.active = xyCommand.norm() > 0.0 || std::abs(yawCommand) > 0.0;
+    return output;
+  }
+
+  ContactPosePlanar contactPosePlanar(const vector_t& state, const std::string& contactFrameName) {
+    const auto& model = interface_.getPinocchioInterface().getModel();
+    const pinocchio::FrameIndex contactFrameId = model.getFrameId(contactFrameName);
+    validatePinocchioFrame(model, contactFrameName, "MPC contact frame");
+
+    pinocchio::Data data(model);
+    const vector_t q = mpcRobotModel_.getGeneralizedCoordinates(state);
+    pinocchio::forwardKinematics(model, data, q);
+    const pinocchio::SE3 frameData = pinocchio::updateFramePlacement(model, data, contactFrameId);
+
+    ContactPosePlanar pose;
+    pose.xy.x() = frameData.translation().x();
+    pose.xy.y() = frameData.translation().y();
+    pose.yaw = std::atan2(frameData.rotation()(1, 0), frameData.rotation()(0, 0));
+    return pose;
+  }
+
+  static ContactTwistWorld addContactTwists(const ContactTwistWorld& lhs, const ContactTwistWorld& rhs) {
+    ContactTwistWorld output;
+    output.linear = lhs.linear + rhs.linear;
+    output.angular = lhs.angular + rhs.angular;
+    return output;
+  }
+
+  static vector2_t boundedXyServoVelocity(const vector2_t& error, double gain, double deadband, double maxSpeed) {
+    if (error.norm() <= deadband || gain <= 0.0 || maxSpeed <= 0.0) {
+      return vector2_t::Zero();
+    }
+
+    vector2_t velocity = gain * error;
+    const double speed = velocity.norm();
+    if (speed > maxSpeed) {
+      velocity *= maxSpeed / speed;
+    }
+    return velocity;
+  }
+
+  static double boundedYawServoVelocity(double error, double gain, double deadband, double maxRate) {
+    if (std::abs(error) <= deadband || gain <= 0.0 || maxRate <= 0.0) {
+      return 0.0;
+    }
+    return std::clamp(gain * error, -maxRate, maxRate);
+  }
+
+  static double wrapAngle(double angle) {
+    return std::atan2(std::sin(angle), std::cos(angle));
+  }
+
+  ContactTwistWorld mpcContactTwistInWorld(const PolicySample& policy, const std::string& contactFrameName) {
+    const auto& model = interface_.getPinocchioInterface().getModel();
+    const pinocchio::FrameIndex contactFrameId = model.getFrameId(contactFrameName);
+    validatePinocchioFrame(model, contactFrameName, "MPC contact frame");
+
+    pinocchio::Data policyData(model);
+    const vector_t q = mpcRobotModel_.getGeneralizedCoordinates(policy.state);
+    const vector_t v = mpcRobotModel_.getGeneralizedVelocities(policy.state, policy.input);
+    pinocchio::forwardKinematics(model, policyData, q, v);
+    pinocchio::updateFramePlacements(model, policyData);
+    Eigen::Matrix<scalar_t, 6, Eigen::Dynamic> jacobian(6, model.nv);
+    jacobian.setZero();
+    pinocchio::computeFrameJacobian(model, policyData, q, contactFrameId, pinocchio::LOCAL_WORLD_ALIGNED, jacobian);
+    const vector_t contactTwistWorld = jacobian * v;
+    ContactTwistWorld twist;
+    twist.linear = contactTwistWorld.head<3>();
+    twist.angular = contactTwistWorld.tail<3>();
+    return twist;
+  }
+
+  ulh_robot_backend::PlanarVelocity contactTwistInMeasuredWheelLocalFrame(const ContactTwistWorld& contactTwistWorld,
+                                                                         const vector_t& measuredState,
+                                                                         const std::string& contactFrameName,
+                                                                         const std::string& wheelLocalFrameName) {
     ulh_robot_backend::PlanarVelocity velocity;
     const auto& model = interface_.getPinocchioInterface().getModel();
-    pinocchio::Data data(model);
     const pinocchio::FrameIndex contactFrameId = model.getFrameId(contactFrameName);
     const pinocchio::FrameIndex wheelLocalFrameId = model.getFrameId(wheelLocalFrameName);
     validatePinocchioFrame(model, contactFrameName, "MPC contact frame");
     validatePinocchioFrame(model, wheelLocalFrameName, "2WD2WS local command frame");
 
-    const vector_t q = mpcRobotModel_.getGeneralizedCoordinates(policy.state);
-    const vector_t v = mpcRobotModel_.getGeneralizedVelocities(policy.state, policy.input);
-    pinocchio::forwardKinematics(model, data, q, v);
-    pinocchio::updateFramePlacements(model, data);
-    Eigen::Matrix<scalar_t, 6, Eigen::Dynamic> jacobian(6, model.nv);
-    jacobian.setZero();
-    pinocchio::computeFrameJacobian(model, data, q, contactFrameId, pinocchio::LOCAL_WORLD_ALIGNED, jacobian);
-    const vector_t contactTwistWorld = jacobian * v;
-    const vector3_t linearContactWorld = contactTwistWorld.head<3>();
-    const vector3_t angularWorld = contactTwistWorld.tail<3>();
-
+    pinocchio::Data measuredData(model);
+    const vector_t measuredQ = mpcRobotModel_.getGeneralizedCoordinates(measuredState);
+    pinocchio::forwardKinematics(model, measuredData, measuredQ);
+    pinocchio::updateFramePlacements(model, measuredData);
     const vector3_t contactToWheelLocalWorld =
-        data.oMf[wheelLocalFrameId].translation() - data.oMf[contactFrameId].translation();
-    const vector3_t linearWheelLocalWorld = linearContactWorld + angularWorld.cross(contactToWheelLocalWorld);
-    const Eigen::Matrix3d worldToWheelLocal = data.oMf[wheelLocalFrameId].rotation().transpose();
+        measuredData.oMf[wheelLocalFrameId].translation() - measuredData.oMf[contactFrameId].translation();
+    const vector3_t linearWheelLocalWorld = contactTwistWorld.linear + contactTwistWorld.angular.cross(contactToWheelLocalWorld);
+    const Eigen::Matrix3d worldToWheelLocal = measuredData.oMf[wheelLocalFrameId].rotation().transpose();
     const vector3_t linearLocal = worldToWheelLocal * linearWheelLocalWorld;
-    const vector3_t angularLocal = worldToWheelLocal * angularWorld;
+    const vector3_t angularLocal = worldToWheelLocal * contactTwistWorld.angular;
     velocity.x = linearLocal.x();
     velocity.y = linearLocal.y();
     velocity.yaw = angularLocal.z();
@@ -2010,6 +2306,7 @@ int main(int argc, char** argv) {
         *nodeHandle, "ulh_mujoco.model_info_path", packageShareFile("ulh_robot_backend", {"config", "wheel_g1_model_info.yaml"}));
     ulhConfig.wheelCommandFilter = loadWheelCommandFilterConfig(ulhConfig.qpConfigPath, ulhConfig.wheelCommandFilter);
     ulhConfig.wheelCommandZeroGate = loadWheelCommandZeroGateConfig(ulhConfig.qpConfigPath, ulhConfig.wheelCommandZeroGate);
+    ulhConfig.contactVelocityServo = loadContactVelocityServoConfig(ulhConfig.qpConfigPath, ulhConfig.contactVelocityServo);
     ulhConfig.physicsRateHz = declareAndGet<double>(*nodeHandle, "ulh_mujoco.physics_rate_hz", ulhConfig.physicsRateHz);
     ulhConfig.controlRateHz = declareAndGet<double>(*nodeHandle, "ulh_mujoco.control_rate_hz", ulhConfig.controlRateHz);
     ulhConfig.mpcRateHz = declareAndGet<double>(*nodeHandle, "ulh_mujoco.mpc_rate_hz", ulhConfig.mpcRateHz);
@@ -2037,6 +2334,20 @@ int main(int argc, char** argv) {
         *nodeHandle, "ulh_mujoco.wheel_cmd_zero_gate.enabled", ulhConfig.wheelCommandZeroGate.enabled);
     ulhConfig.wheelCommandZeroGate.commandNormThreshold = declareAndGet<double>(
         *nodeHandle, "ulh_mujoco.wheel_cmd_zero_gate.command_norm_threshold", ulhConfig.wheelCommandZeroGate.commandNormThreshold);
+    ulhConfig.contactVelocityServo.enabled = declareAndGet<bool>(
+        *nodeHandle, "ulh_mujoco.contact_velocity_servo.enabled", ulhConfig.contactVelocityServo.enabled);
+    ulhConfig.contactVelocityServo.xyKp = declareAndGet<double>(
+        *nodeHandle, "ulh_mujoco.contact_velocity_servo.xy_kp", ulhConfig.contactVelocityServo.xyKp);
+    ulhConfig.contactVelocityServo.yawKp = declareAndGet<double>(
+        *nodeHandle, "ulh_mujoco.contact_velocity_servo.yaw_kp", ulhConfig.contactVelocityServo.yawKp);
+    ulhConfig.contactVelocityServo.maxXySpeed = declareAndGet<double>(
+        *nodeHandle, "ulh_mujoco.contact_velocity_servo.max_xy_speed", ulhConfig.contactVelocityServo.maxXySpeed);
+    ulhConfig.contactVelocityServo.maxYawRate = declareAndGet<double>(
+        *nodeHandle, "ulh_mujoco.contact_velocity_servo.max_yaw_rate", ulhConfig.contactVelocityServo.maxYawRate);
+    ulhConfig.contactVelocityServo.deadbandXy = declareAndGet<double>(
+        *nodeHandle, "ulh_mujoco.contact_velocity_servo.deadband_xy", ulhConfig.contactVelocityServo.deadbandXy);
+    ulhConfig.contactVelocityServo.deadbandYaw = declareAndGet<double>(
+        *nodeHandle, "ulh_mujoco.contact_velocity_servo.deadband_yaw", ulhConfig.contactVelocityServo.deadbandYaw);
     ulhConfig.jointStatesTopic = declareAndGet<std::string>(*nodeHandle, "ulh_mujoco.joint_states_topic", ulhConfig.jointStatesTopic);
     ulhConfig.worldFrame = declareAndGet<std::string>(*nodeHandle, "ulh_mujoco.world_frame", ulhConfig.worldFrame);
     ulhConfig.baseFrame = declareAndGet<std::string>(*nodeHandle, "ulh_mujoco.base_frame", ulhConfig.baseFrame);

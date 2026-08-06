@@ -176,6 +176,8 @@ LoadedQpConfig loadQpConfig(
     readOptionalDouble(controller_node, "qp_steering_torque_weight", qp.qp_steering_torque_weight);
   qp.qp_drive_torque_weight =
     readOptionalDouble(controller_node, "qp_drive_torque_weight", qp.qp_drive_torque_weight);
+  qp.steering_reverse_hysteresis_rad =
+    readOptionalDouble(controller_node, "steering_reverse_hysteresis_rad", qp.steering_reverse_hysteresis_rad);
   auto & pd = loaded_config.controller_config.pd;
   pd.steering = PDJointConfig{
     "lower_steering", readOptionalDouble(controller_node, "steering_feedback_kp", 0.0),

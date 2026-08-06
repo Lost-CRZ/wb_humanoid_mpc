@@ -34,6 +34,11 @@ private:
   static double unwrapNear(double angle, double reference);
   static double approach(double current, double target, double maximum_delta);
   static double signedDirection(double value);
+  static double wheelSpeedSquared(const PlanarVelocity & command, double wheel_x);
+  static double weightedVelocityError(
+    const PlanarVelocity & velocity,
+    const PlanarVelocity & reference,
+    const QPSolverConfig & config);
   static std::pair<double, double> velocityLimitedTorqueBounds(
     double torque_limit,
     double velocity_constant,
@@ -42,10 +47,25 @@ private:
   static TwoWDTwoWSWheelTarget solveWheel(
     double velocity_x,
     double velocity_y,
-    double previous_steering,
-    double minimum_speed);
+    double steering_reference,
+    double previous_drive_direction,
+    double minimum_speed,
+    double reverse_hysteresis);
 
   PlanarVelocity limitLocalVelocity(const PlanarVelocity & command) const;
+  PlanarVelocity uniformLimitLocalVelocity(const PlanarVelocity & command) const;
+  PlanarVelocity projectLocalVelocityWeighted(const PlanarVelocity & command) const;
+  bool isLocalVelocityFeasible(const PlanarVelocity & command, double tolerance) const;
+  bool projectVelocityWithMultipliers(
+    const PlanarVelocity & command,
+    double front_multiplier,
+    double rear_multiplier,
+    PlanarVelocity & result) const;
+  bool solveSingleActiveProjection(
+    const PlanarVelocity & command,
+    bool front_active,
+    PlanarVelocity & result) const;
+  bool solveBothActiveProjection(const PlanarVelocity & command, PlanarVelocity & result) const;
   std::array<double, 2> steeringAlignmentGate(
     const std::array<TwoWDTwoWSModuleState, 2> & state,
     bool have_state,
@@ -68,6 +88,7 @@ private:
   proxsuite::proxqp::dense::QP<double> module_qp_;
   bool module_qp_initialized_{false};
   std::array<double, 2> previous_steering_{0.0, 0.0};
+  std::array<double, 2> previous_drive_direction_{1.0, 1.0};
   std::array<double, 2> tracked_drive_velocity_{0.0, 0.0};
 };
 
