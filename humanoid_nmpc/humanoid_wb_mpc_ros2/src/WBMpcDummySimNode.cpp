@@ -34,11 +34,54 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 #include "humanoid_common_mpc_ros2/visualization/HumanoidVisualizer.h"
 
-#include <humanoid_wb_mpc/WBMpcInterface.h>
+#include <humanoid_wb_mpc/WBMpcSlidingContactInterface.h>
 #include "humanoid_wb_mpc/common/WBAccelPinocchioStateInputMapping.h"
 
 using namespace ocs2;
 using namespace ocs2::humanoid;
+
+namespace {
+
+enum class MpcInputMode {
+  FreeWrench,
+  SlidingWheel,
+};
+
+MpcInputMode parseMpcInputMode(const std::string& value) {
+  if (value == "free_wrench" || value == "legacy") {
+    return MpcInputMode::FreeWrench;
+  }
+  if (value == "sliding_wheel") {
+    return MpcInputMode::SlidingWheel;
+  }
+  throw std::runtime_error("Unsupported mpc_input_mode '" + value + "'. Expected 'sliding_wheel' or 'free_wrench'.");
+}
+
+const char* toString(MpcInputMode mode) {
+  switch (mode) {
+    case MpcInputMode::FreeWrench:
+      return "free_wrench";
+    case MpcInputMode::SlidingWheel:
+      return "sliding_wheel";
+  }
+  return "unknown";
+}
+
+std::unique_ptr<WBMpcSlidingContactInterface> makeDummyInterface(const std::string& taskFile,
+                                                                 const std::string& urdfFile,
+                                                                 const std::string& referenceFile,
+                                                                 MpcInputMode mode) {
+  switch (mode) {
+    case MpcInputMode::FreeWrench:
+      return std::make_unique<WBMpcSlidingContactInterface>(taskFile, urdfFile, referenceFile, true,
+                                                            WBMpcSlidingContactInterface::InputMode::FreeWrench);
+    case MpcInputMode::SlidingWheel:
+      return std::make_unique<WBMpcSlidingWheelInterface>(taskFile, urdfFile, referenceFile);
+  }
+  throw std::logic_error("Unhandled MPC input mode");
+}
+
+}  // namespace
 
 int main(int argc, char** argv) {
   std::vector<std::string> programArgs;
@@ -47,10 +90,10 @@ int main(int argc, char** argv) {
     throw std::runtime_error("No robot name, config folder, target command file, or description name specified. Aborting.");
   }
 
-  const std::string robotName(argv[1]);
-  const std::string taskFile(argv[2]);
-  const std::string referenceFile(argv[3]);
-  const std::string urdfFile(argv[4]);
+  const std::string robotName(programArgs[1]);
+  const std::string taskFile(programArgs[2]);
+  const std::string referenceFile(programArgs[3]);
+  const std::string urdfFile(programArgs[4]);
 
   // Initialize ros2 node
   rclcpp::init(argc, argv);
@@ -59,20 +102,27 @@ int main(int argc, char** argv) {
   qos.best_effort();
 
   // Robot interface
-  WBMpcInterface interface(taskFile, urdfFile, referenceFile);
+  rclcpp::Node::SharedPtr nodeHandle = std::make_shared<rclcpp::Node>(robotName + "_mrt");
+  const MpcInputMode mpcInputMode = parseMpcInputMode(nodeHandle->declare_parameter<std::string>("mpc_input_mode", "sliding_wheel"));
+  const bool useRolloutDynamics = nodeHandle->declare_parameter<bool>("dummy.use_rollout_dynamics", false);
+  RCLCPP_INFO(nodeHandle->get_logger(), "Dummy MPC input mode: %s", toString(mpcInputMode));
+  RCLCPP_INFO(nodeHandle->get_logger(), "Dummy rollout dynamics: %s", useRolloutDynamics ? "enabled" : "disabled");
+
+  std::unique_ptr<WBMpcSlidingContactInterface> interfacePtr = makeDummyInterface(taskFile, urdfFile, referenceFile, mpcInputMode);
+  WBMpcSlidingContactInterface& interface = *interfacePtr;
 
   // MRT
-  rclcpp::Node::SharedPtr nodeHandle = std::make_shared<rclcpp::Node>(robotName + "_mrt");
-
   MRT_ROS_Interface mrt(robotName);
-  mrt.initRollout(&interface.getRollout());
+  if (useRolloutDynamics) {
+    mrt.initRollout(&interface.getRollout());
+  }
   mrt.launchNodes(nodeHandle, qos);
 
   std::shared_ptr<HumanoidVisualizer> humanoidVisualizer(
       new HumanoidVisualizer(taskFile, interface.getPinocchioInterface(), interface.getMpcRobotModel(), nodeHandle));
 
-  // Dummy legged robot
-  MRT_ROS_Dummy_Loop dummySimulator(mrt, 80, interface.mpcSettings().mpcDesiredFrequency_);
+  // Realtime mode keeps dummy TF/joint-state observers publishing from the latest policy.
+  MRT_ROS_Dummy_Loop dummySimulator(mrt, 80, -1.0);
   dummySimulator.subscribeObservers({humanoidVisualizer});
 
   // Initial state

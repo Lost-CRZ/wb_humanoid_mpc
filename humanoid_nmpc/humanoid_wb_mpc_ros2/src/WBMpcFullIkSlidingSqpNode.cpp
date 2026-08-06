@@ -812,6 +812,7 @@ class FullIkMpcRosInputBridge final {
 
     referenceTimeSource_ = parseReferenceTimeSource(declareAndGet<std::string>(node_, "ik_reference.time_source", "auto"),
                                                     std::move(defaultReferenceTimeSource));
+    fallbackTargetsEnabled_ = declareAndGet<bool>(node_, "pico_target_fallback.enabled", true);
     declareVelocityParameters();
     initializeJointSeeds(initialState, mpcJointNames);
 
@@ -958,8 +959,14 @@ class FullIkMpcRosInputBridge final {
 
         targets.handForIk[index] = lookupHeldAnchorTarget(handFrame, heldHandAnchorTargets_[index]);
         targets.elbowForIk[index] = lookupHeldAnchorTarget(elbowFrame, heldElbowAnchorTargets_[index]);
+        if (!targets.handForIk[index].has_value() && fallbackTargetsEnabled_) {
+          targets.handForIk[index] = fallbackAnchorTarget(side, worldToAnchor);
+        }
         targets.hand[index] = composeWorldTarget(worldToAnchor, targets.handForIk[index]);
         targets.elbow[index] = composeWorldTarget(worldToAnchor, targets.elbowForIk[index]);
+        if (!targets.hand[index].has_value() && fallbackTargetsEnabled_) {
+          targets.hand[index] = fallbackWorldTarget(side);
+        }
       }
       return targets;
     }
@@ -971,8 +978,27 @@ class FullIkMpcRosInputBridge final {
       targets.elbow[full_ik_solver::sideIndex(side)] = lookupWorldVisibleTarget(elbowFrame);
       targets.handForIk[full_ik_solver::sideIndex(side)] = lookupIkTarget(handFrame);
       targets.elbowForIk[full_ik_solver::sideIndex(side)] = lookupIkTarget(elbowFrame);
+      if (!targets.hand[full_ik_solver::sideIndex(side)].has_value() && fallbackTargetsEnabled_) {
+        targets.hand[full_ik_solver::sideIndex(side)] = fallbackWorldTarget(side);
+        targets.handForIk[full_ik_solver::sideIndex(side)] = targets.hand[full_ik_solver::sideIndex(side)];
+      }
     }
     return targets;
+  }
+
+  static Eigen::Affine3d fallbackWorldTarget(full_ik_solver::Side side) {
+    Eigen::Affine3d target = Eigen::Affine3d::Identity();
+    target.translation() = Eigen::Vector3d(0.25, side == full_ik_solver::Side::Left ? 0.25 : -0.25, 0.95);
+    return target;
+  }
+
+  static std::optional<Eigen::Affine3d> fallbackAnchorTarget(
+      full_ik_solver::Side side,
+      const std::optional<Eigen::Affine3d>& worldToAnchor) {
+    if (!worldToAnchor.has_value()) {
+      return std::nullopt;
+    }
+    return worldToAnchor.value().inverse() * fallbackWorldTarget(side);
   }
 
   std::optional<Eigen::Affine3d> lookupHeldAnchorTarget(
@@ -1141,6 +1167,7 @@ class FullIkMpcRosInputBridge final {
 
   VelocityAxisConfig velocityAxisConfig_;
   full_ik_solver::PicoButtonReceiver buttonReceiver_;
+  bool fallbackTargetsEnabled_ = true;
   full_ik_solver::OptionalPoseSet heldHandAnchorTargets_;
   full_ik_solver::OptionalPoseSet heldElbowAnchorTargets_;
 

@@ -199,10 +199,10 @@ Q
   scaling 1e+0
 
 ;; Base Pose: [position, orientation] ;;
-  (0,0)  0.0    ; p_base_x
-  (1,1)  0.0    ; p_base_y
+  (0,0)  100.0    ; p_base_x
+  (1,1)  100.0    ; p_base_y
   (2,2)  10.0   ; p_base_z
-  (3,3)  0.0   ; theta_base_z
+  (3,3)  100.0   ; theta_base_z
   (4,4)  20.0   ; theta_base_y
   (5,5)  20.0   ; theta_base_x
 
@@ -232,12 +232,12 @@ Q
   (28,28)  0.4       ; right_elbow_joint
 
 ;; Base Velocities: [linear, angular] ;;
-  (29,29) 3.0 ; v_base_x
-  (30,30) 3.0 ; v_base_y
-  (31,31) 3.0 ; v_base_z
-  (32,32) 3.0 ; omega_base_z
-  (33,33) 3.0 ; omega_base_y
-  (34,34) 3.0 ; omega_base_x
+  (29,29) 400.0 ; v_base_x
+  (30,30) 400.0 ; v_base_y
+  (31,31) 400.0 ; v_base_z
+  (32,32) 400.0 ; omega_base_z
+  (33,33) 400.0 ; omega_base_y
+  (34,34) 400.0 ; omega_base_x
 
 ;; Joint Velocities ;;
   (35,35)  0.005      ; left_hip_pitch_joint
@@ -319,10 +319,10 @@ Q_final
   scaling 1e+0
 
 ;; Base Pose: [position, orientation] ;;
-  (0,0)  0.0    ; p_base_x
-  (1,1)  0.0    ; p_base_y
+  (0,0)  100.0    ; p_base_x
+  (1,1)  100.0    ; p_base_y
   (2,2)  10.0   ; p_base_z
-  (3,3)  0.0   ; theta_base_z
+  (3,3)  100.0   ; theta_base_z
   (4,4)  20.0   ; theta_base_y
   (5,5)  20.0   ; theta_base_x
 
@@ -352,12 +352,12 @@ Q_final
   (28,28)  0.4       ; right_elbow_joint
 
 ;; Base Velocities: [linear, angular] ;;
-  (29,29) 3.0 ; v_base_x
-  (30,30) 3.0 ; v_base_y
-  (31,31) 3.0 ; v_base_z
-  (32,32) 3.0 ; omega_base_z
-  (33,33) 3.0 ; omega_base_y
-  (34,34) 3.0 ; omega_base_x
+  (29,29) 400.0 ; v_base_x
+  (30,30) 400.0 ; v_base_y
+  (31,31) 400.0 ; v_base_z
+  (32,32) 400.0 ; omega_base_z
+  (33,33) 400.0 ; omega_base_y
+  (34,34) 400.0 ; omega_base_x
 
 ;; Joint Velocities ;;
   (35,35)  0.005      ; left_hip_pitch_joint

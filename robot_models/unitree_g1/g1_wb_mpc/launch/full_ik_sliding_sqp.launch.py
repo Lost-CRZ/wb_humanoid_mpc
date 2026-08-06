@@ -153,6 +153,13 @@ def generate_launch_description():
     )
     ld.add_action(
         DeclareLaunchArgument(
+            "dummy_use_rollout_dynamics",
+            default_value="false",
+            description="When true, dummy sim self-integrates OCS2 dynamics. Default false samples the planned policy state to avoid zero-command drift.",
+        )
+    )
+    ld.add_action(
+        DeclareLaunchArgument(
             "ulh_mujoco",
             default_value="false",
             description="Run the full-IK sliding MPC node with the shared-memory ULH MuJoCo backend instead of the dummy sim.",
@@ -600,6 +607,14 @@ def generate_launch_description():
                     package="humanoid_wb_mpc_ros2",
                     executable="humanoid_wb_mpc_dummy_sim_node",
                     name="humanoid_wb_mpc_dummy_sim_node",
+                    parameters=[
+                        {
+                            "mpc_input_mode": LaunchConfiguration("mpc_input_mode"),
+                            "dummy.use_rollout_dynamics": ParameterValue(
+                                LaunchConfiguration("dummy_use_rollout_dynamics"), value_type=bool
+                            ),
+                        }
+                    ],
                     arguments=[
                         LaunchConfiguration("robot_name"),
                         LaunchConfiguration("config_name"),
