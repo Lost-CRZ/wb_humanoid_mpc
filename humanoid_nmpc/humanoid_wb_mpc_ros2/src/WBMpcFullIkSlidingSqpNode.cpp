@@ -1223,7 +1223,7 @@ class UlhIntegratedMpcMujocoLoop final {
         config_(std::move(config)),
         interface_(interface),
         mpcMrtInterface_(mpc),
-        mpcRobotModel_(interface_.modelSettings()),
+        mpcRobotModel_(interface_.getMpcRobotModel()),
         fullIkReferencePtr_(std::move(fullIkReferencePtr)),
         mpcObservationTime_(std::move(mpcObservationTime)),
         pdConfig_(loadIntegratedPdConfig(config_.pdConfigPath)),
@@ -1596,7 +1596,7 @@ class UlhIntegratedMpcMujocoLoop final {
 
     sample.time = currentObservation_.time;
     sample.state = currentObservation_.state;
-    sample.input = weightCompensatingInput(interface_.getPinocchioInterface(), {true, true}, mpcRobotModel_);
+    sample.input = weightCompensatingInput(interface_.getPinocchioInterface(), {true, true}, interface_.getMpcRobotModel());
     sample.fromPolicy = false;
     return sample;
   }
@@ -1679,25 +1679,69 @@ class UlhIntegratedMpcMujocoLoop final {
     command.joint_torque.assign(backendJointNames_.size(), 0.0);
 
     const std::unordered_map<std::string, std::size_t> stateIndexByName = makeStateIndexMap(jointStates);
-    const bool useFeedforward = config_.enableMpcCommand && config_.enableFeedforwardCommand;
+    const bool useFeedforward = config_.enableMpcCommand && config_.enableFeedforwardCommand && policy.fromPolicy;
+    if (config_.enableMpcCommand && config_.enableFeedforwardCommand && !policy.fromPolicy) {
+      RCLCPP_WARN_THROTTLE(
+          node_->get_logger(), *node_->get_clock(), 1000,
+          "waiting for first MPC policy; holding upper and 2WD2WS feedforward at zero");
+    }
 
     if (config_.enableMpcCommand) {
       const vector_t qDesired = mpcRobotModel_.getJointAngles(policy.state);
       const vector_t dqDesired = mpcRobotModel_.getJointVelocities(policy.state, policy.input);
+      double squaredPositionError = 0.0;
+      double worstPositionError = 0.0;
+      double worstDesiredPosition = 0.0;
+      double worstMeasuredPosition = 0.0;
+      std::size_t positionErrorCount = 0;
+      std::string worstJointName = "none";
       for (std::size_t i = 0; i < interface_.modelSettings().mpcModelJointNames.size(); ++i) {
         const std::string& jointName = interface_.modelSettings().mpcModelJointNames[i];
         const std::size_t backendIndex = backendJointIndexByName_.at(jointName);
-        command.joint_position[backendIndex] = qDesired(static_cast<Eigen::Index>(i));
+        const double desiredPosition = qDesired(static_cast<Eigen::Index>(i));
+        command.joint_position[backendIndex] = desiredPosition;
         command.joint_velocity[backendIndex] = dqDesired(static_cast<Eigen::Index>(i));
+
+        const auto stateIt = stateIndexByName.find(jointName);
+        if (stateIt != stateIndexByName.end() && stateIt->second < jointStates.joint_position.size()) {
+          const double measuredPosition = jointStates.joint_position[stateIt->second];
+          if (std::isfinite(desiredPosition) && std::isfinite(measuredPosition)) {
+            const double positionError = desiredPosition - measuredPosition;
+            squaredPositionError += positionError * positionError;
+            ++positionErrorCount;
+            if (std::abs(positionError) > std::abs(worstPositionError)) {
+              worstPositionError = positionError;
+              worstDesiredPosition = desiredPosition;
+              worstMeasuredPosition = measuredPosition;
+              worstJointName = jointName;
+            }
+          }
+        }
+      }
+
+      if (positionErrorCount > 0U && std::isfinite(currentObservation_.time) &&
+          currentObservation_.time - lastMpcJointCommandDiagnosticTime_ >= 1.0) {
+        const double positionRmse = std::sqrt(squaredPositionError / static_cast<double>(positionErrorCount));
+        RCLCPP_INFO(node_->get_logger(),
+                    "mpc joint command: from_policy=%s q_rmse=%.4f worst=%s err=%.4f desired=%.4f measured=%.4f",
+                    policy.fromPolicy ? "yes" : "no", positionRmse, worstJointName.c_str(), worstPositionError,
+                    worstDesiredPosition, worstMeasuredPosition);
+        lastMpcJointCommandDiagnosticTime_ = currentObservation_.time;
       }
     }
 
     if (useFeedforward) {
       const vector_t tauFeedforward = computeMpcFeedforwardTorques(policy);
-      for (std::size_t i = 0; i < interface_.modelSettings().mpcModelJointNames.size(); ++i) {
-        const std::string& jointName = interface_.modelSettings().mpcModelJointNames[i];
-        const std::size_t backendIndex = backendJointIndexByName_.at(jointName);
-        components.feedforward[backendIndex] = tauFeedforward(static_cast<Eigen::Index>(i));
+      if (!tauFeedforward.allFinite()) {
+        RCLCPP_WARN_THROTTLE(
+            node_->get_logger(), *node_->get_clock(), 1000,
+            "MPC feedforward torque contains a non-finite value; holding upper feedforward at zero for this cycle");
+      } else {
+        for (std::size_t i = 0; i < interface_.modelSettings().mpcModelJointNames.size(); ++i) {
+          const std::string& jointName = interface_.modelSettings().mpcModelJointNames[i];
+          const std::size_t backendIndex = backendJointIndexByName_.at(jointName);
+          components.feedforward[backendIndex] = tauFeedforward(static_cast<Eigen::Index>(i));
+        }
       }
     }
 
@@ -1956,6 +2000,14 @@ class UlhIntegratedMpcMujocoLoop final {
     return std::isfinite(velocity.x) && std::isfinite(velocity.y) && std::isfinite(velocity.yaw);
   }
 
+  static bool isFinite(const ulh_robot_backend::PlanarAcceleration& acceleration) {
+    return std::isfinite(acceleration.x) && std::isfinite(acceleration.y) && std::isfinite(acceleration.yaw);
+  }
+
+  static bool isFinite(const ulh_robot_backend::PlanarForce& force) {
+    return std::isfinite(force.x) && std::isfinite(force.y);
+  }
+
   static double approach(double current, double target, double maximumDelta) {
     return current + std::clamp(target - current, -maximumDelta, maximumDelta);
   }
@@ -1985,10 +2037,12 @@ class UlhIntegratedMpcMujocoLoop final {
     command.rawLocal = contactTwistInMeasuredWheelLocalFrame(rawTwistWorld, measuredState, contactFrameName, wheelLocalFrameName);
     command.servoLocal = contactTwistInMeasuredWheelLocalFrame(servo.correction, measuredState, contactFrameName, wheelLocalFrameName);
     command.correctedLocal = contactTwistInMeasuredWheelLocalFrame(correctedTwistWorld, measuredState, contactFrameName, wheelLocalFrameName);
-    command.accelerationLocal =
-        contactPlanarAccelerationInMeasuredWheelLocalFrame(policy, measuredState, wheelLocalFrameName, contactIndex);
-    command.planarForceLocal =
-        contactPlanarForceInMeasuredWheelLocalFrame(policy, measuredState, wheelLocalFrameName, contactIndex);
+    if (!gateMpcVelocity) {
+      command.accelerationLocal =
+          contactPlanarAccelerationInMeasuredWheelLocalFrame(policy, measuredState, wheelLocalFrameName, contactIndex);
+      command.planarForceLocal =
+          contactPlanarForceInMeasuredWheelLocalFrame(policy, measuredState, wheelLocalFrameName, contactIndex);
+    }
     command.servo = servo;
     return command;
   }
@@ -2181,8 +2235,19 @@ class UlhIntegratedMpcMujocoLoop final {
       double dt) const {
     ulh_robot_backend::TwoWDTwoWSControllerInput input;
     input.desired_local_velocity = desiredVelocity;
-    input.desired_local_acceleration = desiredAcceleration;
-    input.desired_local_planar_force = desiredPlanarForce;
+    const bool accelerationIsFinite = isFinite(desiredAcceleration);
+    const bool forceIsFinite = isFinite(desiredPlanarForce);
+    if (!accelerationIsFinite || !forceIsFinite) {
+      RCLCPP_WARN_THROTTLE(
+          node_->get_logger(), *node_->get_clock(), 1000,
+          "2WD2WS desired local acceleration/force contains non-finite values; "
+          "using zero lower feedforward for invalid fields "
+          "accel=(%.3f %.3f %.3f) force=(%.3f %.3f)",
+          desiredAcceleration.x, desiredAcceleration.y, desiredAcceleration.yaw,
+          desiredPlanarForce.x, desiredPlanarForce.y);
+    }
+    input.desired_local_acceleration = accelerationIsFinite ? desiredAcceleration : ulh_robot_backend::PlanarAcceleration{};
+    input.desired_local_planar_force = forceIsFinite ? desiredPlanarForce : ulh_robot_backend::PlanarForce{};
     input.normal_force_per_wheel = nominalNormalForcePerWheel_;
     input.dt = dt;
     input.have_module_state = true;
@@ -2313,7 +2378,8 @@ class UlhIntegratedMpcMujocoLoop final {
     vector_t targetState = observation.state;
     targetState.tail(mpcRobotModel_.getGenCoordinatesDim()) = vector_t::Zero(mpcRobotModel_.getGenCoordinatesDim());
     targetState.segment<2>(4) = vector_t::Zero(2);
-    return TargetTrajectories({observation.time}, {targetState}, {vector_t::Zero(observation.input.size())});
+    const vector_t targetInput = weightCompensatingInput(interface_.getPinocchioInterface(), {true, true}, mpcRobotModel_);
+    return TargetTrajectories({observation.time}, {targetState}, {targetInput});
   }
 
   void recordWorkerException() {
@@ -2341,7 +2407,7 @@ class UlhIntegratedMpcMujocoLoop final {
   Config config_;
   WBMpcSlidingContactInterface& interface_;
   MPC_MRT_Interface mpcMrtInterface_;
-  WBAccelMpcRobotModel<scalar_t> mpcRobotModel_;
+  WBAccelMpcRobotModel<scalar_t>& mpcRobotModel_;
   std::shared_ptr<FullIkBufferedReference> fullIkReferencePtr_;
   std::shared_ptr<std::atomic<double>> mpcObservationTime_;
   IntegratedPdConfig pdConfig_;
@@ -2366,6 +2432,7 @@ class UlhIntegratedMpcMujocoLoop final {
   std::jthread controlWorker_;
   mutable std::mutex workerExceptionMutex_;
   std::exception_ptr workerException_;
+  mutable double lastMpcJointCommandDiagnosticTime_ = -1.0e9;
 
   rclcpp::Publisher<sensor_msgs::msg::JointState>::SharedPtr torqueTotalPublisher_;
   rclcpp::Publisher<sensor_msgs::msg::JointState>::SharedPtr torquePdPublisher_;

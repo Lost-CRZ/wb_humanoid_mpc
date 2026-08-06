@@ -23,6 +23,7 @@ constexpr double kPi = 3.14159265358979323846;
 constexpr double kTwoPi = 2.0 * kPi;
 constexpr double kHertzianTorsionFactor = 3.0 * kPi / 16.0;
 constexpr double kQpRegularization = 1.0e-9;
+constexpr double kActiveBoundTolerance = 1.0e-9;
 
 double readRequiredDouble(const YAML::Node & node, const std::string & key)
 {
@@ -69,17 +70,29 @@ Eigen::Matrix3d wheelConstraintMatrix(const double wheel_x)
   return matrix;
 }
 
+double quadraticCost(
+  const Eigen::Matrix2d & hessian,
+  const Eigen::Vector2d & gradient,
+  const Eigen::Vector2d & candidate)
+{
+  return 0.5 * candidate.dot(hessian * candidate) + gradient.dot(candidate);
+}
+
+bool finiteAndOrderedBounds(
+  const Eigen::Vector2d & lower_bound,
+  const Eigen::Vector2d & upper_bound)
+{
+  return lower_bound.allFinite() && upper_bound.allFinite() &&
+    lower_bound.x() <= upper_bound.x() && lower_bound.y() <= upper_bound.y();
+}
+
 }  // namespace
 
 TwoWDTwoWSControllerCore::TwoWDTwoWSControllerCore(const TwoWDTwoWSControllerConfig & config)
 : qp_config_(config.qp),
   steering_pd_(config.pd.steering.kp, config.pd.steering.kd, config.pd.steering.effort_limit),
-  drive_pd_(config.pd.drive.kp, config.pd.drive.kd, config.pd.drive.effort_limit),
-  module_qp_(2, 0, 2)
+  drive_pd_(config.pd.drive.kp, config.pd.drive.kd, config.pd.drive.effort_limit)
 {
-  module_qp_.settings.eps_abs = 1.0e-8;
-  module_qp_.settings.eps_rel = 1.0e-8;
-  module_qp_.settings.max_iter = 50;
 }
 
 void TwoWDTwoWSControllerCore::reset()
@@ -87,8 +100,6 @@ void TwoWDTwoWSControllerCore::reset()
   previous_steering_ = {0.0, 0.0};
   previous_drive_direction_ = {1.0, 1.0};
   tracked_drive_velocity_ = {0.0, 0.0};
-  module_qp_.cleanup();
-  module_qp_initialized_ = false;
 }
 
 TwoWDTwoWSControllerOutput TwoWDTwoWSControllerCore::compute(
@@ -261,7 +272,7 @@ TwoWDTwoWSWheelTarget TwoWDTwoWSControllerCore::solveWheel(
   const double reverse_hysteresis)
 {
   const double speed = std::hypot(velocity_x, velocity_y);
-  if (speed < minimum_speed) {
+  if (speed <= minimum_speed) {
     return {steering_reference, 0.0};
   }
 
@@ -573,36 +584,82 @@ std::array<double, 2> TwoWDTwoWSControllerCore::solveTorqueQP(
   const std::array<double, 2> & upper)
 {
   Eigen::Matrix2d H;
-  H << std::max(h[0], kQpRegularization), h[1], h[2],
-    std::max(h[3], kQpRegularization);
+  const double cross_term = 0.5 * (h[1] + h[2]);
+  H << positiveWeight(h[0]), std::isfinite(cross_term) ? cross_term : 0.0,
+    std::isfinite(cross_term) ? cross_term : 0.0, positiveWeight(h[3]);
 
   Eigen::Vector2d gradient;
   gradient << g[0], g[1];
 
-  Eigen::Matrix2d C = Eigen::Matrix2d::Identity();
   Eigen::Vector2d lower_bound;
   lower_bound << lower[0], lower[1];
   Eigen::Vector2d upper_bound;
   upper_bound << upper[0], upper[1];
 
-  if (module_qp_initialized_) {
-    module_qp_.update(H, gradient, proxsuite::nullopt, proxsuite::nullopt, C, lower_bound, upper_bound);
-  } else {
-    module_qp_.init(H, gradient, proxsuite::nullopt, proxsuite::nullopt, C, lower_bound, upper_bound);
-    module_qp_initialized_ = true;
-  }
-  module_qp_.solve();
-
-  const auto status = module_qp_.results.info.status;
-  if (status != proxsuite::proxqp::QPSolverOutput::PROXQP_SOLVED &&
-    status != proxsuite::proxqp::QPSolverOutput::PROXQP_SOLVED_CLOSEST_PRIMAL_FEASIBLE)
-  {
-    throw std::runtime_error("ProxQP failed to solve 2WD-2WS module torque QP");
+  if (!H.allFinite() || !gradient.allFinite() || !finiteAndOrderedBounds(lower_bound, upper_bound)) {
+    throw std::runtime_error("2WD-2WS module torque QP has invalid coefficients or bounds");
   }
 
-  return {
-    std::clamp(module_qp_.results.x[0], lower[0], upper[0]),
-    std::clamp(module_qp_.results.x[1], lower[1], upper[1])};
+  bool have_solution = false;
+  double best_cost = std::numeric_limits<double>::infinity();
+  Eigen::Vector2d best = Eigen::Vector2d::Zero();
+
+  for (int first_status = -1; first_status <= 1; ++first_status) {
+    for (int second_status = -1; second_status <= 1; ++second_status) {
+      const std::array<int, 2> status{first_status, second_status};
+      Eigen::Vector2d candidate = Eigen::Vector2d::Zero();
+      std::vector<int> free_indices;
+      free_indices.reserve(2);
+
+      for (int index = 0; index < 2; ++index) {
+        if (status[index] < 0) {
+          candidate(index) = lower_bound(index);
+        } else if (status[index] > 0) {
+          candidate(index) = upper_bound(index);
+        } else {
+          free_indices.push_back(index);
+        }
+      }
+
+      if (free_indices.size() == 1) {
+        const int free_index = free_indices.front();
+        const int fixed_index = 1 - free_index;
+        candidate(free_index) =
+          -(gradient(free_index) + H(free_index, fixed_index) * candidate(fixed_index)) /
+          positiveWeight(H(free_index, free_index));
+      } else if (free_indices.size() == 2) {
+        const Eigen::LDLT<Eigen::Matrix2d> solver(H);
+        if (solver.info() != Eigen::Success) {
+          continue;
+        }
+        candidate = solver.solve(-gradient);
+      }
+
+      if (!candidate.allFinite() ||
+        candidate.x() < lower_bound.x() - kActiveBoundTolerance ||
+        candidate.x() > upper_bound.x() + kActiveBoundTolerance ||
+        candidate.y() < lower_bound.y() - kActiveBoundTolerance ||
+        candidate.y() > upper_bound.y() + kActiveBoundTolerance)
+      {
+        continue;
+      }
+
+      candidate.x() = std::clamp(candidate.x(), lower_bound.x(), upper_bound.x());
+      candidate.y() = std::clamp(candidate.y(), lower_bound.y(), upper_bound.y());
+      const double cost = quadraticCost(H, gradient, candidate);
+      if (std::isfinite(cost) && (!have_solution || cost < best_cost)) {
+        have_solution = true;
+        best_cost = cost;
+        best = candidate;
+      }
+    }
+  }
+
+  if (!have_solution) {
+    throw std::runtime_error("2WD-2WS module torque QP has no finite bounded solution");
+  }
+
+  return {best.x(), best.y()};
 }
 
 TwoWDTwoWSModuleTorque TwoWDTwoWSControllerCore::solveModuleQP(

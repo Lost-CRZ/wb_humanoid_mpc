@@ -12,8 +12,6 @@
 #include <utility>
 #include <vector>
 
-#include <proxsuite/proxqp/dense/dense.hpp>
-
 #include "common.h"
 #include "interface/robotBackEndInterface.h"
 #include "ulh_robot_backend/PDControllerTpl.hpp"
@@ -93,8 +91,6 @@ private:
   QPSolverConfig qp_config_;
   PDController steering_pd_;
   PDController drive_pd_;
-  proxsuite::proxqp::dense::QP<double> module_qp_;
-  bool module_qp_initialized_{false};
   std::array<double, 2> previous_steering_{0.0, 0.0};
   std::array<double, 2> previous_drive_direction_{1.0, 1.0};
   std::array<double, 2> tracked_drive_velocity_{0.0, 0.0};

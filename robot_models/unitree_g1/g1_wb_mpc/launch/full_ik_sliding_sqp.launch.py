@@ -27,7 +27,7 @@ def generate_launch_description():
     ld.add_action(
         DeclareLaunchArgument(
             "config_name",
-            default_value=os.path.join(g1_wb_mpc_dir, "config/mpc/task_full_ik_sliding.info"),
+            default_value=os.path.join(g1_wb_mpc_dir, "config/mpc/task_full_ik_sliding_wheel.info"),
         )
     )
     ld.add_action(
@@ -86,6 +86,13 @@ def generate_launch_description():
             "publish_default_ik_targets",
             default_value="false",
             description="Publish fixed world-frame hand-target TFs when Pico is not providing targets.",
+        )
+    )
+    ld.add_action(
+        DeclareLaunchArgument(
+            "pico_target_fallback_enabled",
+            default_value="false",
+            description="Inject fixed hand targets directly into full IK when Pico target TFs are unavailable.",
         )
     )
     ld.add_action(
@@ -239,6 +246,13 @@ def generate_launch_description():
     ld.add_action(DeclareLaunchArgument("ulh_mujoco_right_wheel_local_frame", default_value="right_ulh_attach_link"))
     ld.add_action(DeclareLaunchArgument("ulh_mujoco_wheel_cmd_zero_gate", default_value="true"))
     ld.add_action(DeclareLaunchArgument("ulh_mujoco_wheel_cmd_zero_gate_threshold", default_value="0.02"))
+    ld.add_action(DeclareLaunchArgument("ulh_mujoco_contact_velocity_servo", default_value="true"))
+    ld.add_action(DeclareLaunchArgument("ulh_mujoco_contact_velocity_servo_xy_kp", default_value="12.0"))
+    ld.add_action(DeclareLaunchArgument("ulh_mujoco_contact_velocity_servo_yaw_kp", default_value="0.8"))
+    ld.add_action(DeclareLaunchArgument("ulh_mujoco_contact_velocity_servo_max_xy_speed", default_value="0.50"))
+    ld.add_action(DeclareLaunchArgument("ulh_mujoco_contact_velocity_servo_max_yaw_rate", default_value="0.60"))
+    ld.add_action(DeclareLaunchArgument("ulh_mujoco_contact_velocity_servo_deadband_xy", default_value="0.003"))
+    ld.add_action(DeclareLaunchArgument("ulh_mujoco_contact_velocity_servo_deadband_yaw", default_value="0.01"))
     ld.add_action(DeclareLaunchArgument("launch_torque_margin_monitor", default_value="true"))
     ld.add_action(DeclareLaunchArgument("launch_torque_margin_monitor_terminal", default_value="true"))
     ld.add_action(DeclareLaunchArgument("torque_margin_monitor_terminal_title", default_value="Torque Margin Monitor"))
@@ -400,6 +414,9 @@ def generate_launch_description():
                     "pico_velocity.scale.yaw": ParameterValue(LaunchConfiguration("pico_yaw_scale"), value_type=float),
                     "pico_velocity.deadband": ParameterValue(LaunchConfiguration("pico_velocity_deadband"), value_type=float),
                     "pico_velocity.stale_timeout_s": ParameterValue(LaunchConfiguration("pico_velocity_stale_timeout_s"), value_type=float),
+                    "pico_target_fallback.enabled": ParameterValue(
+                        LaunchConfiguration("pico_target_fallback_enabled"), value_type=bool
+                    ),
                     "ik_reference.time_source": LaunchConfiguration("ik_reference_time_source"),
                     "mpc_input_mode": LaunchConfiguration("mpc_input_mode"),
                     "use_sim_time": ParameterValue(LaunchConfiguration("use_sim_time"), value_type=bool),
@@ -440,6 +457,27 @@ def generate_launch_description():
                     ),
                     "ulh_mujoco.wheel_cmd_zero_gate.command_norm_threshold": ParameterValue(
                         LaunchConfiguration("ulh_mujoco_wheel_cmd_zero_gate_threshold"), value_type=float
+                    ),
+                    "ulh_mujoco.contact_velocity_servo.enabled": ParameterValue(
+                        LaunchConfiguration("ulh_mujoco_contact_velocity_servo"), value_type=bool
+                    ),
+                    "ulh_mujoco.contact_velocity_servo.xy_kp": ParameterValue(
+                        LaunchConfiguration("ulh_mujoco_contact_velocity_servo_xy_kp"), value_type=float
+                    ),
+                    "ulh_mujoco.contact_velocity_servo.yaw_kp": ParameterValue(
+                        LaunchConfiguration("ulh_mujoco_contact_velocity_servo_yaw_kp"), value_type=float
+                    ),
+                    "ulh_mujoco.contact_velocity_servo.max_xy_speed": ParameterValue(
+                        LaunchConfiguration("ulh_mujoco_contact_velocity_servo_max_xy_speed"), value_type=float
+                    ),
+                    "ulh_mujoco.contact_velocity_servo.max_yaw_rate": ParameterValue(
+                        LaunchConfiguration("ulh_mujoco_contact_velocity_servo_max_yaw_rate"), value_type=float
+                    ),
+                    "ulh_mujoco.contact_velocity_servo.deadband_xy": ParameterValue(
+                        LaunchConfiguration("ulh_mujoco_contact_velocity_servo_deadband_xy"), value_type=float
+                    ),
+                    "ulh_mujoco.contact_velocity_servo.deadband_yaw": ParameterValue(
+                        LaunchConfiguration("ulh_mujoco_contact_velocity_servo_deadband_yaw"), value_type=float
                     ),
                 },
             ],

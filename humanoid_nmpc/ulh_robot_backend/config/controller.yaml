@@ -13,12 +13,11 @@
         max_linear_accel: 1.5
         max_yaw_accel: 2.5
     wheel_cmd_zero_gate:
-        # When operator base command is nearly zero, hold the 2WD2WS desired
-        # local MPC velocity at zero instead of chasing MPC contact velocity drift.
-        # The contact_velocity_servo below remains active so wheel steering can
-        # still help close contact-frame posture error.
+        # When operator base command is nearly zero, hold small MPC wheel
+        # velocity/acceleration/force feed-forward at zero to avoid self-drift.
+        # The first-order wheel_cmd_filter remains active when commands reopen.
         enabled: true
-        command_norm_threshold: 0.02
+        command_norm_threshold: 0.08
     contact_velocity_servo:
         # High-rate FK contact pose correction added above the 2WD2WS QP:
         # corrected_contact_velocity = gated_mpc_contact_velocity + K * contact_pose_error.

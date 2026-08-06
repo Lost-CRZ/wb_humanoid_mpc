@@ -29,6 +29,42 @@ struct SlidingWheelKktSolution {
 };
 
 template <typename SCALAR_T>
+MATRIX_T<SCALAR_T> solveLinearSystemNoPivot(MATRIX_T<SCALAR_T> matrix, MATRIX_T<SCALAR_T> rhs) {
+  const Eigen::Index dimension = matrix.rows();
+  MATRIX_T<SCALAR_T> solution(dimension, rhs.cols());
+  for (Eigen::Index pivotIndex = 0; pivotIndex < dimension - 1; ++pivotIndex) {
+    const SCALAR_T pivot = matrix(pivotIndex, pivotIndex);
+    for (Eigen::Index row = pivotIndex + 1; row < dimension; ++row) {
+      const SCALAR_T factor = matrix(row, pivotIndex) / pivot;
+      matrix.block(row, pivotIndex, 1, dimension - pivotIndex) -=
+          factor * matrix.block(pivotIndex, pivotIndex, 1, dimension - pivotIndex);
+      for (Eigen::Index rhsCol = 0; rhsCol < rhs.cols(); ++rhsCol) {
+        rhs(row, rhsCol) -= factor * rhs(pivotIndex, rhsCol);
+      }
+    }
+  }
+
+  for (Eigen::Index row = dimension - 1; row >= 0; --row) {
+    for (Eigen::Index rhsCol = 0; rhsCol < rhs.cols(); ++rhsCol) {
+      SCALAR_T remaining = rhs(row, rhsCol);
+      for (Eigen::Index col = row + 1; col < dimension; ++col) {
+        remaining -= matrix(row, col) * solution(col, rhsCol);
+      }
+      solution(row, rhsCol) = remaining / matrix(row, row);
+    }
+  }
+  return solution;
+}
+
+template <typename SCALAR_T>
+VECTOR_T<SCALAR_T> solveLinearSystemNoPivot(MATRIX_T<SCALAR_T> matrix, const VECTOR_T<SCALAR_T>& rhs) {
+  MATRIX_T<SCALAR_T> rhsMatrix(rhs.rows(), 1);
+  rhsMatrix.col(0) = rhs;
+  const MATRIX_T<SCALAR_T> solution = solveLinearSystemNoPivot(matrix, rhsMatrix);
+  return solution.col(0);
+}
+
+template <typename SCALAR_T>
 void fillSlidingWheelDynamicsTerms(const VECTOR_T<SCALAR_T>& state,
                                    const VECTOR_T<SCALAR_T>& input,
                                    const PinocchioInterfaceTpl<SCALAR_T>& pinInterface,
@@ -85,7 +121,7 @@ SlidingWheelKktSolution<SCALAR_T> solveSlidingWheelKkt(
 
   const VECTOR_T<SCALAR_T> qd = mpcRobotModel.getGeneralizedVelocities(state, input);
   const VECTOR_T<SCALAR_T> qddJoints = mpcRobotModel.getJointAccelerations(input);
-  const MATRIX6_T<SCALAR_T> massBaseBase = massMatrix.block(0, 0, 6, 6);
+  const MATRIX_T<SCALAR_T> massBaseBase = massMatrix.block(0, 0, 6, 6);
   const MATRIX_T<SCALAR_T> massBaseJoints = massMatrix.block(0, 6, 6, mpcRobotModel.getJointDim());
   const MATRIX_T<SCALAR_T> jxyBase = jxy.block(0, 0, 2 * N_CONTACTS, 6);
   const MATRIX_T<SCALAR_T> jxyJoints = jxy.block(0, 6, 2 * N_CONTACTS, mpcRobotModel.getJointDim());
@@ -97,20 +133,29 @@ SlidingWheelKktSolution<SCALAR_T> solveSlidingWheelKkt(
   }
   rhsAcceleration.noalias() -= jxyJoints * qddJoints + jxyDot * qd;
 
-  MATRIX_T<SCALAR_T> kkt(6 + 2 * N_CONTACTS, 6 + 2 * N_CONTACTS);
-  kkt.setZero();
-  kkt.block(0, 0, 6, 6) = massBaseBase;
-  kkt.block(0, 6, 6, 2 * N_CONTACTS) = -jxyBase.transpose();
-  kkt.block(6, 0, 2 * N_CONTACTS, 6) = jxyBase;
+  // Eliminate base acceleration through M_bb before solving for lambda_xy.
+  // This keeps the generated CppAD model branch-free without no-pivot
+  // elimination on the indefinite KKT matrix, whose lower-right block is zero.
+  const MATRIX_T<SCALAR_T> jxyBaseTranspose = jxyBase.transpose();
+  const MATRIX_T<SCALAR_T> invMassJxyTranspose = solveLinearSystemNoPivot(massBaseBase, jxyBaseTranspose);
+  const VECTOR_T<SCALAR_T> invMassRhsDynamics = solveLinearSystemNoPivot(massBaseBase, rhsDynamics);
 
-  VECTOR_T<SCALAR_T> rhs(6 + 2 * N_CONTACTS);
-  rhs << rhsDynamics, rhsAcceleration;
-  const VECTOR_T<SCALAR_T> solution = kkt.inverse() * rhs;
+  const MATRIX_T<SCALAR_T> schur = jxyBase * invMassJxyTranspose;
+  const VECTOR_T<SCALAR_T> schurRhs = rhsAcceleration - jxyBase * invMassRhsDynamics;
+
+  MATRIX_T<SCALAR_T> dampedNormalMatrix = schur * schur;
+  const SCALAR_T schurRegularization = SCALAR_T(1.0e-4);
+  for (Eigen::Index index = 0; index < dampedNormalMatrix.rows(); ++index) {
+    dampedNormalMatrix(index, index) += schurRegularization;
+  }
+  const VECTOR_T<SCALAR_T> dampedRhs = schur * schurRhs;
+  const VECTOR_T<SCALAR_T> lambda = solveLinearSystemNoPivot(dampedNormalMatrix, dampedRhs);
+  const VECTOR_T<SCALAR_T> baseAcceleration = invMassRhsDynamics + invMassJxyTranspose * lambda;
+
   // lambda_xy follows the MPC contact convention: force applied on the upper robot.
-  const VECTOR_T<SCALAR_T> lambda = solution.tail(2 * N_CONTACTS);
 
   SlidingWheelKktSolution<SCALAR_T> output;
-  output.baseAcceleration = solution.head(6);
+  output.baseAcceleration = baseAcceleration;
   for (size_t contactIndex = 0; contactIndex < N_CONTACTS; ++contactIndex) {
     output.contactWrenches[contactIndex] = verticalMomentWrench(input, mpcRobotModel, contactIndex);
     output.contactWrenches[contactIndex].template head<2>() = lambda.segment(2 * contactIndex, 2);

@@ -55,6 +55,7 @@ class WBMpcSlidingContactInterface : public RobotInterface {
     scalar_t zGainScale = 1.0;
     scalar_t planarStabilizerWeight = 0.0;
     scalar_t stabilizerCommandDisableThreshold = 0.02;
+    scalar_t planarAccelerationInputCostWeight = 1.0;
   };
 
   WBMpcSlidingContactInterface(const std::string& taskFile,
@@ -95,6 +96,7 @@ class WBMpcSlidingContactInterface : public RobotInterface {
 
  private:
   SlidingContactConfig loadSlidingContactConfig() const;
+  std::unique_ptr<StateInputCost> getStateInputQuadraticCost() const;
   std::unique_ptr<StateInputConstraint> getSlidingStanceFootConstraint(const EndEffectorDynamics<scalar_t>& eeDynamics,
                                                                        size_t contactPointIndex) const;
   std::unique_ptr<StateInputConstraint> getLockedStanceFootConstraint(const EndEffectorDynamics<scalar_t>& eeDynamics,

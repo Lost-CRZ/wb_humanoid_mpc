@@ -67,6 +67,8 @@ PICO_PUBLISH_TF ?=
 PICO_PUBLISH_JOYSTICK ?=
 PICO_PUBLISH_BUTTON_EVENTS ?=
 MPC_INPUT_MODE ?= sliding_wheel
+G1_WB_MPC_CONFIG_DIR := $(build_dir)/install/g1_wb_mpc/share/g1_wb_mpc/config/mpc
+MPC_CONFIG_NAME ?= $(if $(filter sliding_wheel,$(MPC_INPUT_MODE)),$(G1_WB_MPC_CONFIG_DIR)/task_full_ik_sliding_wheel.info,$(G1_WB_MPC_CONFIG_DIR)/task_full_ik_sliding.info)
 
 ############################################################
 # Set flags based on configuration 
@@ -250,7 +252,7 @@ launch-wb-g1-full-ik-sliding-sqp:
 	cd ${build_dir} && \
 	source ${ros_source_file} && \
 	source install/local_setup.bash && \
-	ros2 launch g1_wb_mpc full_ik_sliding_sqp.launch.py mpc_input_mode:=$(MPC_INPUT_MODE) $(ARGS)
+	ros2 launch g1_wb_mpc full_ik_sliding_sqp.launch.py config_name:=$(MPC_CONFIG_NAME) mpc_input_mode:=$(MPC_INPUT_MODE) $(ARGS)
 
 launch-ulh-dummy: launch-wb-g1-full-ik-sliding-dummy
 
@@ -258,7 +260,7 @@ launch-wb-g1-full-ik-sliding-dummy:
 	cd ${build_dir} && \
 	source ${ros_source_file} && \
 	source install/local_setup.bash && \
-	ros2 launch g1_wb_mpc full_ik_sliding_sqp.launch.py mpc_input_mode:=$(MPC_INPUT_MODE) ulh_mujoco:=false \
+	ros2 launch g1_wb_mpc full_ik_sliding_sqp.launch.py config_name:=$(MPC_CONFIG_NAME) mpc_input_mode:=$(MPC_INPUT_MODE) ulh_mujoco:=false \
 		$(PICO_OUTPUT_LAUNCH_ARGS) $(ARGS)
 
 launch: launch-ulh-mujoco
@@ -273,23 +275,24 @@ launch-wb-g1-full-ik-sliding-ulh-mujoco:
 	cd ${build_dir} && \
 	source ${ros_source_file} && \
 	source install/local_setup.bash && \
-	ros2 launch g1_wb_mpc full_ik_sliding_sqp.launch.py mpc_input_mode:=$(MPC_INPUT_MODE) ulh_mujoco:=true use_sim_time:=true \
+	ros2 launch g1_wb_mpc full_ik_sliding_sqp.launch.py config_name:=$(MPC_CONFIG_NAME) mpc_input_mode:=$(MPC_INPUT_MODE) ulh_mujoco:=true use_sim_time:=true \
+		pico_target_fallback_enabled:=false \
 		$(PICO_OUTPUT_LAUNCH_ARGS) $(ARGS)
 
 launch-wb-g1-full-ik-sliding-ulh-mujoco-pd-only:
 	cd ${build_dir} && \
 	source ${ros_source_file} && \
 	source install/local_setup.bash && \
-	ros2 launch g1_wb_mpc full_ik_sliding_sqp.launch.py mpc_input_mode:=$(MPC_INPUT_MODE) ulh_mujoco:=true use_sim_time:=true \
-		ulh_mujoco_enable_mpc_command:=false ulh_mujoco_enable_feedforward:=false \
+	ros2 launch g1_wb_mpc full_ik_sliding_sqp.launch.py config_name:=$(MPC_CONFIG_NAME) mpc_input_mode:=$(MPC_INPUT_MODE) ulh_mujoco:=true use_sim_time:=true \
+		pico_target_fallback_enabled:=false ulh_mujoco_enable_mpc_command:=false ulh_mujoco_enable_feedforward:=false \
 		$(PICO_OUTPUT_LAUNCH_ARGS) $(ARGS)
 
 launch-wb-g1-full-ik-sliding-ulh-mujoco-mpc-pd:
 	cd ${build_dir} && \
 	source ${ros_source_file} && \
 	source install/local_setup.bash && \
-	ros2 launch g1_wb_mpc full_ik_sliding_sqp.launch.py mpc_input_mode:=$(MPC_INPUT_MODE) ulh_mujoco:=true use_sim_time:=true \
-		ulh_mujoco_enable_mpc_command:=true ulh_mujoco_enable_feedforward:=false \
+	ros2 launch g1_wb_mpc full_ik_sliding_sqp.launch.py config_name:=$(MPC_CONFIG_NAME) mpc_input_mode:=$(MPC_INPUT_MODE) ulh_mujoco:=true use_sim_time:=true \
+		pico_target_fallback_enabled:=false ulh_mujoco_enable_mpc_command:=true ulh_mujoco_enable_feedforward:=false \
 		$(PICO_OUTPUT_LAUNCH_ARGS) $(ARGS)
 
 monitor-wb-g1-pico-cmd:
