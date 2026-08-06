@@ -81,6 +81,7 @@ add_definitions("-DBOOST_MPL_LIMIT_LIST_SIZE=30")
 add_library(${PROJECT_NAME}
   src/dynamics/DynamicsHelperFunctions.cpp
   src/dynamics/WBAccelDynamicsAD.cpp
+  src/dynamics/WBSlidingWheelDynamicsAD.cpp
   src/end_effector/PinocchioEndEffectorDynamicsCppAd.cpp
   src/constraint/EndEffectorDynamicsLinearAccConstraint.cpp
   src/constraint/EndEffectorDynamicsAccelerationsConstraint.cpp

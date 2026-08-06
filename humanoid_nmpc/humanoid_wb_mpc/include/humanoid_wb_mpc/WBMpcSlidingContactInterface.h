@@ -16,6 +16,7 @@
 #include "humanoid_common_mpc/initialization/WeightCompInitializer.h"
 #include "humanoid_common_mpc/reference_manager/SwitchedModelReferenceManager.h"
 #include "humanoid_wb_mpc/common/WBAccelMpcRobotModel.h"
+#include "humanoid_wb_mpc/common/WBSlidingWheelMpcRobotModel.h"
 #include "humanoid_wb_mpc/end_effector/EndEffectorDynamics.h"
 
 namespace ocs2::humanoid {
@@ -40,8 +41,13 @@ namespace ocs2::humanoid {
 // Target/core function:
 // - Provide a sibling OCP beside WBMpcInterface without destructively changing
 //   the existing locked-foot planner.
-class WBMpcSlidingContactInterface final : public RobotInterface {
+class WBMpcSlidingContactInterface : public RobotInterface {
  public:
+  enum class InputMode {
+    FreeWrench,
+    SlidingWheel,
+  };
+
   struct SlidingContactConfig {
     bool enabled = true;
     scalar_t wheelHeightOffset = 0.0;
@@ -49,12 +55,14 @@ class WBMpcSlidingContactInterface final : public RobotInterface {
     scalar_t zGainScale = 1.0;
     scalar_t planarStabilizerWeight = 0.0;
     scalar_t stabilizerCommandDisableThreshold = 0.02;
+    scalar_t planarAccelerationInputCostWeight = 1.0;
   };
 
   WBMpcSlidingContactInterface(const std::string& taskFile,
                                const std::string& urdfFile,
                                const std::string& referenceFile,
-                               bool setupOCP = true);
+                               bool setupOCP = true,
+                               InputMode inputMode = InputMode::FreeWrench);
   ~WBMpcSlidingContactInterface() override = default;
 
   const OptimalControlProblem& getOptimalControlProblem() const override { return *problemPtr_; }
@@ -79,13 +87,16 @@ class WBMpcSlidingContactInterface final : public RobotInterface {
   std::shared_ptr<ReferenceManagerInterface> getReferenceManagerPtr() const override { return referenceManagerPtr_; }
 
   const WBAccelMpcRobotModel<scalar_t>& getMpcRobotModel() const { return *mpcRobotModelPtr_; }
+  WBAccelMpcRobotModel<scalar_t>& getMpcRobotModel() { return *mpcRobotModelPtr_; }
   const WBAccelMpcRobotModel<ad_scalar_t>& getMpcRobotModelAD() const { return *mpcRobotModelADPtr_; }
+  WBAccelMpcRobotModel<ad_scalar_t>& getMpcRobotModelAD() { return *mpcRobotModelADPtr_; }
 
   void setSwitchedModelReferenceManager(std::shared_ptr<SwitchedModelReferenceManager> referenceManagerPtr);
   void setupOptimalControlProblem();
 
  private:
   SlidingContactConfig loadSlidingContactConfig() const;
+  std::unique_ptr<StateInputCost> getStateInputQuadraticCost() const;
   std::unique_ptr<StateInputConstraint> getSlidingStanceFootConstraint(const EndEffectorDynamics<scalar_t>& eeDynamics,
                                                                        size_t contactPointIndex) const;
   std::unique_ptr<StateInputConstraint> getLockedStanceFootConstraint(const EndEffectorDynamics<scalar_t>& eeDynamics,
@@ -119,6 +130,36 @@ class WBMpcSlidingContactInterface final : public RobotInterface {
   const std::string referenceFile_;
   bool verbose_ = false;
   SlidingContactConfig slidingContactConfig_;
+  InputMode inputMode_ = InputMode::FreeWrench;
+};
+
+// Sliding-wheel specialization of WBMpcSlidingContactInterface.
+//
+// Input:
+// - Same task/URDF/reference files as the legacy sliding-contact interface.
+// - MPC inputs whose first two contact slots are world-frame planar acceleration.
+//
+// Output:
+// - A sliding-wheel OCP and accessors for acceleration slots and reconstructed
+//   contact wrenches.
+//
+// Main public API:
+// - getContactPlanarAcceleration() reads the MPC acceleration command.
+// - getReconstructedContactWrench() returns [lambda_xy, Fz, M] on the robot.
+class WBMpcSlidingWheelInterface final : public WBMpcSlidingContactInterface {
+ public:
+  WBMpcSlidingWheelInterface(const std::string& taskFile,
+                             const std::string& urdfFile,
+                             const std::string& referenceFile,
+                             bool setupOCP = true);
+  ~WBMpcSlidingWheelInterface() override = default;
+
+  vector2_t getContactPlanarAcceleration(const vector_t& input, size_t contactIndex) const;
+  vector6_t getReconstructedContactWrench(const vector_t& state, const vector_t& input, size_t contactIndex);
+
+  const WBSlidingWheelMpcRobotModel& getSlidingWheelMpcRobotModel() const;
+  WBSlidingWheelMpcRobotModel& getSlidingWheelMpcRobotModel();
+  const WBSlidingWheelMpcRobotModelAD& getSlidingWheelMpcRobotModelAD() const;
 };
 
 }  // namespace ocs2::humanoid

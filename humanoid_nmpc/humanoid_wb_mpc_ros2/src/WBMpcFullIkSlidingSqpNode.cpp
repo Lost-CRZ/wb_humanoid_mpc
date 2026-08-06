@@ -48,6 +48,7 @@
 #include <humanoid_common_mpc/swing_foot_planner/SwingTrajectoryPlanner.h>
 #include <humanoid_common_mpc_ros2/visualization/HumanoidVisualizer.h>
 #include <humanoid_wb_mpc/WBMpcSlidingContactInterface.h>
+#include <humanoid_wb_mpc/dynamics/WBSlidingWheelDynamicsAD.h>
 #include <humanoid_wb_mpc/dynamics/DynamicsHelperFunctions.h>
 #include <ik_wb_mpc/BufferedIkWbMpcReferenceManager.h>
 #include <ik_wb_mpc/FullIkBufferedReference.h>
@@ -104,6 +105,44 @@ enum class ReferenceTimeSource {
   RosClock,
   MujocoObservation,
 };
+
+enum class MpcInputMode {
+  SlidingWheel,
+  FreeWrench,
+};
+
+MpcInputMode parseMpcInputMode(const std::string& value) {
+  if (value == "sliding_wheel") {
+    return MpcInputMode::SlidingWheel;
+  }
+  if (value == "free_wrench") {
+    return MpcInputMode::FreeWrench;
+  }
+  throw std::runtime_error("Unsupported mpc_input_mode '" + value + "'. Expected 'sliding_wheel' or 'free_wrench'.");
+}
+
+const char* toString(MpcInputMode mode) {
+  switch (mode) {
+    case MpcInputMode::SlidingWheel:
+      return "sliding_wheel";
+    case MpcInputMode::FreeWrench:
+      return "free_wrench";
+  }
+  return "unknown";
+}
+
+std::unique_ptr<WBMpcSlidingContactInterface> makeSlidingContactInterface(const std::string& taskFile,
+                                                                          const std::string& urdfFile,
+                                                                          const std::string& referenceFile,
+                                                                          MpcInputMode inputMode) {
+  switch (inputMode) {
+    case MpcInputMode::SlidingWheel:
+      return std::make_unique<WBMpcSlidingWheelInterface>(taskFile, urdfFile, referenceFile, false);
+    case MpcInputMode::FreeWrench:
+      return std::make_unique<WBMpcSlidingContactInterface>(taskFile, urdfFile, referenceFile, false);
+  }
+  throw std::logic_error("Unhandled MPC input mode");
+}
 
 ReferenceTimeSource parseReferenceTimeSource(std::string value, std::string defaultValue) {
   if (value == "auto") {
@@ -773,6 +812,7 @@ class FullIkMpcRosInputBridge final {
 
     referenceTimeSource_ = parseReferenceTimeSource(declareAndGet<std::string>(node_, "ik_reference.time_source", "auto"),
                                                     std::move(defaultReferenceTimeSource));
+    fallbackTargetsEnabled_ = declareAndGet<bool>(node_, "pico_target_fallback.enabled", true);
     declareVelocityParameters();
     initializeJointSeeds(initialState, mpcJointNames);
 
@@ -919,8 +959,14 @@ class FullIkMpcRosInputBridge final {
 
         targets.handForIk[index] = lookupHeldAnchorTarget(handFrame, heldHandAnchorTargets_[index]);
         targets.elbowForIk[index] = lookupHeldAnchorTarget(elbowFrame, heldElbowAnchorTargets_[index]);
+        if (!targets.handForIk[index].has_value() && fallbackTargetsEnabled_) {
+          targets.handForIk[index] = fallbackAnchorTarget(side, worldToAnchor);
+        }
         targets.hand[index] = composeWorldTarget(worldToAnchor, targets.handForIk[index]);
         targets.elbow[index] = composeWorldTarget(worldToAnchor, targets.elbowForIk[index]);
+        if (!targets.hand[index].has_value() && fallbackTargetsEnabled_) {
+          targets.hand[index] = fallbackWorldTarget(side);
+        }
       }
       return targets;
     }
@@ -932,8 +978,27 @@ class FullIkMpcRosInputBridge final {
       targets.elbow[full_ik_solver::sideIndex(side)] = lookupWorldVisibleTarget(elbowFrame);
       targets.handForIk[full_ik_solver::sideIndex(side)] = lookupIkTarget(handFrame);
       targets.elbowForIk[full_ik_solver::sideIndex(side)] = lookupIkTarget(elbowFrame);
+      if (!targets.hand[full_ik_solver::sideIndex(side)].has_value() && fallbackTargetsEnabled_) {
+        targets.hand[full_ik_solver::sideIndex(side)] = fallbackWorldTarget(side);
+        targets.handForIk[full_ik_solver::sideIndex(side)] = targets.hand[full_ik_solver::sideIndex(side)];
+      }
     }
     return targets;
+  }
+
+  static Eigen::Affine3d fallbackWorldTarget(full_ik_solver::Side side) {
+    Eigen::Affine3d target = Eigen::Affine3d::Identity();
+    target.translation() = Eigen::Vector3d(0.25, side == full_ik_solver::Side::Left ? 0.25 : -0.25, 0.95);
+    return target;
+  }
+
+  static std::optional<Eigen::Affine3d> fallbackAnchorTarget(
+      full_ik_solver::Side side,
+      const std::optional<Eigen::Affine3d>& worldToAnchor) {
+    if (!worldToAnchor.has_value()) {
+      return std::nullopt;
+    }
+    return worldToAnchor.value().inverse() * fallbackWorldTarget(side);
   }
 
   std::optional<Eigen::Affine3d> lookupHeldAnchorTarget(
@@ -1102,6 +1167,7 @@ class FullIkMpcRosInputBridge final {
 
   VelocityAxisConfig velocityAxisConfig_;
   full_ik_solver::PicoButtonReceiver buttonReceiver_;
+  bool fallbackTargetsEnabled_ = true;
   full_ik_solver::OptionalPoseSet heldHandAnchorTargets_;
   full_ik_solver::OptionalPoseSet heldElbowAnchorTargets_;
 
@@ -1157,7 +1223,7 @@ class UlhIntegratedMpcMujocoLoop final {
         config_(std::move(config)),
         interface_(interface),
         mpcMrtInterface_(mpc),
-        mpcRobotModel_(interface_.modelSettings()),
+        mpcRobotModel_(interface_.getMpcRobotModel()),
         fullIkReferencePtr_(std::move(fullIkReferencePtr)),
         mpcObservationTime_(std::move(mpcObservationTime)),
         pdConfig_(loadIntegratedPdConfig(config_.pdConfigPath)),
@@ -1285,6 +1351,8 @@ class UlhIntegratedMpcMujocoLoop final {
     ulh_robot_backend::PlanarVelocity rawLocal;
     ulh_robot_backend::PlanarVelocity servoLocal;
     ulh_robot_backend::PlanarVelocity correctedLocal;
+    ulh_robot_backend::PlanarAcceleration accelerationLocal;
+    ulh_robot_backend::PlanarForce planarForceLocal;
     ContactServoOutput servo;
   };
 
@@ -1528,7 +1596,7 @@ class UlhIntegratedMpcMujocoLoop final {
 
     sample.time = currentObservation_.time;
     sample.state = currentObservation_.state;
-    sample.input = weightCompensatingInput(interface_.getPinocchioInterface(), {true, true}, mpcRobotModel_);
+    sample.input = weightCompensatingInput(interface_.getPinocchioInterface(), {true, true}, interface_.getMpcRobotModel());
     sample.fromPolicy = false;
     return sample;
   }
@@ -1611,26 +1679,69 @@ class UlhIntegratedMpcMujocoLoop final {
     command.joint_torque.assign(backendJointNames_.size(), 0.0);
 
     const std::unordered_map<std::string, std::size_t> stateIndexByName = makeStateIndexMap(jointStates);
-    const bool useFeedforward = config_.enableMpcCommand && config_.enableFeedforwardCommand;
+    const bool useFeedforward = config_.enableMpcCommand && config_.enableFeedforwardCommand && policy.fromPolicy;
+    if (config_.enableMpcCommand && config_.enableFeedforwardCommand && !policy.fromPolicy) {
+      RCLCPP_WARN_THROTTLE(
+          node_->get_logger(), *node_->get_clock(), 1000,
+          "waiting for first MPC policy; holding upper and 2WD2WS feedforward at zero");
+    }
 
     if (config_.enableMpcCommand) {
       const vector_t qDesired = mpcRobotModel_.getJointAngles(policy.state);
       const vector_t dqDesired = mpcRobotModel_.getJointVelocities(policy.state, policy.input);
+      double squaredPositionError = 0.0;
+      double worstPositionError = 0.0;
+      double worstDesiredPosition = 0.0;
+      double worstMeasuredPosition = 0.0;
+      std::size_t positionErrorCount = 0;
+      std::string worstJointName = "none";
       for (std::size_t i = 0; i < interface_.modelSettings().mpcModelJointNames.size(); ++i) {
         const std::string& jointName = interface_.modelSettings().mpcModelJointNames[i];
         const std::size_t backendIndex = backendJointIndexByName_.at(jointName);
-        command.joint_position[backendIndex] = qDesired(static_cast<Eigen::Index>(i));
+        const double desiredPosition = qDesired(static_cast<Eigen::Index>(i));
+        command.joint_position[backendIndex] = desiredPosition;
         command.joint_velocity[backendIndex] = dqDesired(static_cast<Eigen::Index>(i));
+
+        const auto stateIt = stateIndexByName.find(jointName);
+        if (stateIt != stateIndexByName.end() && stateIt->second < jointStates.joint_position.size()) {
+          const double measuredPosition = jointStates.joint_position[stateIt->second];
+          if (std::isfinite(desiredPosition) && std::isfinite(measuredPosition)) {
+            const double positionError = desiredPosition - measuredPosition;
+            squaredPositionError += positionError * positionError;
+            ++positionErrorCount;
+            if (std::abs(positionError) > std::abs(worstPositionError)) {
+              worstPositionError = positionError;
+              worstDesiredPosition = desiredPosition;
+              worstMeasuredPosition = measuredPosition;
+              worstJointName = jointName;
+            }
+          }
+        }
+      }
+
+      if (positionErrorCount > 0U && std::isfinite(currentObservation_.time) &&
+          currentObservation_.time - lastMpcJointCommandDiagnosticTime_ >= 1.0) {
+        const double positionRmse = std::sqrt(squaredPositionError / static_cast<double>(positionErrorCount));
+        RCLCPP_INFO(node_->get_logger(),
+                    "mpc joint command: from_policy=%s q_rmse=%.4f worst=%s err=%.4f desired=%.4f measured=%.4f",
+                    policy.fromPolicy ? "yes" : "no", positionRmse, worstJointName.c_str(), worstPositionError,
+                    worstDesiredPosition, worstMeasuredPosition);
+        lastMpcJointCommandDiagnosticTime_ = currentObservation_.time;
       }
     }
 
     if (useFeedforward) {
-      const vector_t tauFeedforward =
-          computeJointTorques<scalar_t>(policy.state, policy.input, interface_.getPinocchioInterface(), mpcRobotModel_);
-      for (std::size_t i = 0; i < interface_.modelSettings().mpcModelJointNames.size(); ++i) {
-        const std::string& jointName = interface_.modelSettings().mpcModelJointNames[i];
-        const std::size_t backendIndex = backendJointIndexByName_.at(jointName);
-        components.feedforward[backendIndex] = tauFeedforward(static_cast<Eigen::Index>(i));
+      const vector_t tauFeedforward = computeMpcFeedforwardTorques(policy);
+      if (!tauFeedforward.allFinite()) {
+        RCLCPP_WARN_THROTTLE(
+            node_->get_logger(), *node_->get_clock(), 1000,
+            "MPC feedforward torque contains a non-finite value; holding upper feedforward at zero for this cycle");
+      } else {
+        for (std::size_t i = 0; i < interface_.modelSettings().mpcModelJointNames.size(); ++i) {
+          const std::string& jointName = interface_.modelSettings().mpcModelJointNames[i];
+          const std::size_t backendIndex = backendJointIndexByName_.at(jointName);
+          components.feedforward[backendIndex] = tauFeedforward(static_cast<Eigen::Index>(i));
+        }
       }
     }
 
@@ -1660,6 +1771,14 @@ class UlhIntegratedMpcMujocoLoop final {
     }
     backend_->setJointCmd(command);
     return components;
+  }
+
+  vector_t computeMpcFeedforwardTorques(const PolicySample& policy) {
+    if (WBMpcSlidingWheelInterface* slidingWheelInterface = getSlidingWheelInterface()) {
+      return computeSlidingWheelJointTorques<scalar_t>(policy.state, policy.input, interface_.getPinocchioInterface(),
+                                                       slidingWheelInterface->getSlidingWheelMpcRobotModel());
+    }
+    return computeJointTorques<scalar_t>(policy.state, policy.input, interface_.getPinocchioInterface(), mpcRobotModel_);
   }
 
   void computePdComponents(const ulh_robot_backend::JointStates& jointStates,
@@ -1705,17 +1824,19 @@ class UlhIntegratedMpcMujocoLoop final {
     const bool gateWheelVelocity = shouldGateWheelVelocity(externalBaseCommand);
 
     const WheelContactCommand leftContactCommand =
-        makeWheelContactCommand(policy, currentObservation_.state, config_.leftContactFrame, config_.leftWheelLocalFrame, gateWheelVelocity);
+        makeWheelContactCommand(policy, currentObservation_.state, config_.leftContactFrame, config_.leftWheelLocalFrame, 0, gateWheelVelocity);
     const WheelContactCommand rightContactCommand =
-        makeWheelContactCommand(policy, currentObservation_.state, config_.rightContactFrame, config_.rightWheelLocalFrame, gateWheelVelocity);
+        makeWheelContactCommand(policy, currentObservation_.state, config_.rightContactFrame, config_.rightWheelLocalFrame, 1, gateWheelVelocity);
 
     const ulh_robot_backend::PlanarVelocity leftVelocity =
         filterWheelVelocity(leftContactCommand.correctedLocal, leftWheelCommandFilter_, dt);
     const ulh_robot_backend::PlanarVelocity rightVelocity =
         filterWheelVelocity(rightContactCommand.correctedLocal, rightWheelCommandFilter_, dt);
 
-    const auto leftInput = makeWheelInput(jointStates, stateIndexByName, leftSteeringJoints_, leftDriveJoints_, leftVelocity, dt);
-    const auto rightInput = makeWheelInput(jointStates, stateIndexByName, rightSteeringJoints_, rightDriveJoints_, rightVelocity, dt);
+    const auto leftInput = makeWheelInput(jointStates, stateIndexByName, leftSteeringJoints_, leftDriveJoints_, leftVelocity,
+                                          leftContactCommand.accelerationLocal, leftContactCommand.planarForceLocal, dt);
+    const auto rightInput = makeWheelInput(jointStates, stateIndexByName, rightSteeringJoints_, rightDriveJoints_, rightVelocity,
+                                           rightContactCommand.accelerationLocal, rightContactCommand.planarForceLocal, dt);
     const auto leftOutput = leftWheelController_.compute(leftInput);
     const auto rightOutput = rightWheelController_.compute(rightInput);
     printWheelCommandDiagnostic(
@@ -1758,6 +1879,8 @@ class UlhIntegratedMpcMujocoLoop final {
                 "raw_left=(%.3f %.3f %.3f) raw_right=(%.3f %.3f %.3f) "
                 "servo_left=(%.3f %.3f %.3f) servo_right=(%.3f %.3f %.3f) "
                 "corrected_left=(%.3f %.3f %.3f) corrected_right=(%.3f %.3f %.3f) "
+                "accel_left=(%.3f %.3f %.3f) accel_right=(%.3f %.3f %.3f) "
+                "force_left=(%.3f %.3f) force_right=(%.3f %.3f) "
                 "filtered_left=(%.3f %.3f %.3f) filtered_right=(%.3f %.3f %.3f) "
                 "projected_left=(%.3f %.3f %.3f) projected_right=(%.3f %.3f %.3f)",
                 observationTime, planarCommandNorm(externalBaseCommand), gateWheelVelocity ? "on" : "off",
@@ -1767,6 +1890,10 @@ class UlhIntegratedMpcMujocoLoop final {
                 rightContactCommand.servoLocal.x, rightContactCommand.servoLocal.y, rightContactCommand.servoLocal.yaw,
                 leftContactCommand.correctedLocal.x, leftContactCommand.correctedLocal.y, leftContactCommand.correctedLocal.yaw,
                 rightContactCommand.correctedLocal.x, rightContactCommand.correctedLocal.y, rightContactCommand.correctedLocal.yaw,
+                leftContactCommand.accelerationLocal.x, leftContactCommand.accelerationLocal.y, leftContactCommand.accelerationLocal.yaw,
+                rightContactCommand.accelerationLocal.x, rightContactCommand.accelerationLocal.y, rightContactCommand.accelerationLocal.yaw,
+                leftContactCommand.planarForceLocal.x, leftContactCommand.planarForceLocal.y,
+                rightContactCommand.planarForceLocal.x, rightContactCommand.planarForceLocal.y,
                 leftVelocity.x, leftVelocity.y, leftVelocity.yaw,
                 rightVelocity.x, rightVelocity.y, rightVelocity.yaw,
                 projectedLeftVelocity.x, projectedLeftVelocity.y, projectedLeftVelocity.yaw,
@@ -1873,6 +2000,14 @@ class UlhIntegratedMpcMujocoLoop final {
     return std::isfinite(velocity.x) && std::isfinite(velocity.y) && std::isfinite(velocity.yaw);
   }
 
+  static bool isFinite(const ulh_robot_backend::PlanarAcceleration& acceleration) {
+    return std::isfinite(acceleration.x) && std::isfinite(acceleration.y) && std::isfinite(acceleration.yaw);
+  }
+
+  static bool isFinite(const ulh_robot_backend::PlanarForce& force) {
+    return std::isfinite(force.x) && std::isfinite(force.y);
+  }
+
   static double approach(double current, double target, double maximumDelta) {
     return current + std::clamp(target - current, -maximumDelta, maximumDelta);
   }
@@ -1890,6 +2025,7 @@ class UlhIntegratedMpcMujocoLoop final {
                                               const vector_t& measuredState,
                                               const std::string& contactFrameName,
                                               const std::string& wheelLocalFrameName,
+                                              size_t contactIndex,
                                               bool gateMpcVelocity) {
     const ContactTwistWorld rawTwistWorld = mpcContactTwistInWorld(policy, contactFrameName);
     const ContactServoOutput servo = contactVelocityServoCorrection(policy.time, measuredState, contactFrameName);
@@ -1901,6 +2037,12 @@ class UlhIntegratedMpcMujocoLoop final {
     command.rawLocal = contactTwistInMeasuredWheelLocalFrame(rawTwistWorld, measuredState, contactFrameName, wheelLocalFrameName);
     command.servoLocal = contactTwistInMeasuredWheelLocalFrame(servo.correction, measuredState, contactFrameName, wheelLocalFrameName);
     command.correctedLocal = contactTwistInMeasuredWheelLocalFrame(correctedTwistWorld, measuredState, contactFrameName, wheelLocalFrameName);
+    if (!gateMpcVelocity) {
+      command.accelerationLocal =
+          contactPlanarAccelerationInMeasuredWheelLocalFrame(policy, measuredState, wheelLocalFrameName, contactIndex);
+      command.planarForceLocal =
+          contactPlanarForceInMeasuredWheelLocalFrame(policy, measuredState, wheelLocalFrameName, contactIndex);
+    }
     command.servo = servo;
     return command;
   }
@@ -2036,15 +2178,76 @@ class UlhIntegratedMpcMujocoLoop final {
     return velocity;
   }
 
+  Eigen::Matrix3d measuredWorldToFrameRotation(const vector_t& measuredState, const std::string& frameName) {
+    const auto& model = interface_.getPinocchioInterface().getModel();
+    const pinocchio::FrameIndex frameId = model.getFrameId(frameName);
+    validatePinocchioFrame(model, frameName, "2WD2WS local command frame");
+
+    pinocchio::Data measuredData(model);
+    const vector_t measuredQ = mpcRobotModel_.getGeneralizedCoordinates(measuredState);
+    pinocchio::forwardKinematics(model, measuredData, measuredQ);
+    pinocchio::updateFramePlacements(model, measuredData);
+    return measuredData.oMf[frameId].rotation().transpose();
+  }
+
+  ulh_robot_backend::PlanarAcceleration contactPlanarAccelerationInMeasuredWheelLocalFrame(
+      const PolicySample& policy,
+      const vector_t& measuredState,
+      const std::string& wheelLocalFrameName,
+      size_t contactIndex) {
+    vector2_t accelerationWorld = vector2_t::Zero();
+    if (const WBMpcSlidingWheelInterface* slidingWheelInterface = getSlidingWheelInterface()) {
+      accelerationWorld = slidingWheelInterface->getContactPlanarAcceleration(policy.input, contactIndex);
+    }
+    const vector3_t accelerationLocal =
+        measuredWorldToFrameRotation(measuredState, wheelLocalFrameName) * vector3_t(accelerationWorld.x(), accelerationWorld.y(), 0.0);
+    ulh_robot_backend::PlanarAcceleration acceleration;
+    acceleration.x = accelerationLocal.x();
+    acceleration.y = accelerationLocal.y();
+    acceleration.yaw = 0.0;
+    return acceleration;
+  }
+
+  ulh_robot_backend::PlanarForce contactPlanarForceInMeasuredWheelLocalFrame(const PolicySample& policy,
+                                                                             const vector_t& measuredState,
+                                                                             const std::string& wheelLocalFrameName,
+                                                                             size_t contactIndex) {
+    vector6_t wrenchWorld = interface_.getMpcRobotModel().getContactWrench(policy.input, contactIndex);
+    if (WBMpcSlidingWheelInterface* slidingWheelInterface = getSlidingWheelInterface()) {
+      wrenchWorld = slidingWheelInterface->getReconstructedContactWrench(policy.state, policy.input, contactIndex);
+    }
+    const vector3_t forceLocal =
+        measuredWorldToFrameRotation(measuredState, wheelLocalFrameName) * vector3_t(wrenchWorld.x(), wrenchWorld.y(), 0.0);
+    ulh_robot_backend::PlanarForce force;
+    force.x = forceLocal.x();
+    force.y = forceLocal.y();
+    return force;
+  }
+
   ulh_robot_backend::TwoWDTwoWSControllerInput makeWheelInput(
       const ulh_robot_backend::JointStates& jointStates,
       const std::unordered_map<std::string, std::size_t>& stateIndexByName,
       const std::array<std::string, 2>& steeringJoints,
       const std::array<std::string, 2>& driveJoints,
       const ulh_robot_backend::PlanarVelocity& desiredVelocity,
+      const ulh_robot_backend::PlanarAcceleration& desiredAcceleration,
+      const ulh_robot_backend::PlanarForce& desiredPlanarForce,
       double dt) const {
     ulh_robot_backend::TwoWDTwoWSControllerInput input;
     input.desired_local_velocity = desiredVelocity;
+    const bool accelerationIsFinite = isFinite(desiredAcceleration);
+    const bool forceIsFinite = isFinite(desiredPlanarForce);
+    if (!accelerationIsFinite || !forceIsFinite) {
+      RCLCPP_WARN_THROTTLE(
+          node_->get_logger(), *node_->get_clock(), 1000,
+          "2WD2WS desired local acceleration/force contains non-finite values; "
+          "using zero lower feedforward for invalid fields "
+          "accel=(%.3f %.3f %.3f) force=(%.3f %.3f)",
+          desiredAcceleration.x, desiredAcceleration.y, desiredAcceleration.yaw,
+          desiredPlanarForce.x, desiredPlanarForce.y);
+    }
+    input.desired_local_acceleration = accelerationIsFinite ? desiredAcceleration : ulh_robot_backend::PlanarAcceleration{};
+    input.desired_local_planar_force = forceIsFinite ? desiredPlanarForce : ulh_robot_backend::PlanarForce{};
     input.normal_force_per_wheel = nominalNormalForcePerWheel_;
     input.dt = dt;
     input.have_module_state = true;
@@ -2175,7 +2378,8 @@ class UlhIntegratedMpcMujocoLoop final {
     vector_t targetState = observation.state;
     targetState.tail(mpcRobotModel_.getGenCoordinatesDim()) = vector_t::Zero(mpcRobotModel_.getGenCoordinatesDim());
     targetState.segment<2>(4) = vector_t::Zero(2);
-    return TargetTrajectories({observation.time}, {targetState}, {vector_t::Zero(observation.input.size())});
+    const vector_t targetInput = weightCompensatingInput(interface_.getPinocchioInterface(), {true, true}, mpcRobotModel_);
+    return TargetTrajectories({observation.time}, {targetState}, {targetInput});
   }
 
   void recordWorkerException() {
@@ -2191,11 +2395,19 @@ class UlhIntegratedMpcMujocoLoop final {
   const std::array<std::string, 2> rightSteeringJoints_{"right_F_turn_joint", "right_R_turn_joint"};
   const std::array<std::string, 2> rightDriveJoints_{"right_F_wheel_joint", "right_R_wheel_joint"};
 
+  WBMpcSlidingWheelInterface* getSlidingWheelInterface() {
+    return dynamic_cast<WBMpcSlidingWheelInterface*>(&interface_);
+  }
+
+  const WBMpcSlidingWheelInterface* getSlidingWheelInterface() const {
+    return dynamic_cast<const WBMpcSlidingWheelInterface*>(&interface_);
+  }
+
   rclcpp::Node::SharedPtr node_;
   Config config_;
   WBMpcSlidingContactInterface& interface_;
   MPC_MRT_Interface mpcMrtInterface_;
-  WBAccelMpcRobotModel<scalar_t> mpcRobotModel_;
+  WBAccelMpcRobotModel<scalar_t>& mpcRobotModel_;
   std::shared_ptr<FullIkBufferedReference> fullIkReferencePtr_;
   std::shared_ptr<std::atomic<double>> mpcObservationTime_;
   IntegratedPdConfig pdConfig_;
@@ -2220,6 +2432,7 @@ class UlhIntegratedMpcMujocoLoop final {
   std::jthread controlWorker_;
   mutable std::mutex workerExceptionMutex_;
   std::exception_ptr workerException_;
+  mutable double lastMpcJointCommandDiagnosticTime_ = -1.0e9;
 
   rclcpp::Publisher<sensor_msgs::msg::JointState>::SharedPtr torqueTotalPublisher_;
   rclcpp::Publisher<sensor_msgs::msg::JointState>::SharedPtr torquePdPublisher_;
@@ -2247,7 +2460,11 @@ int main(int argc, char** argv) {
   rclcpp::init(argc, argv);
   rclcpp::Node::SharedPtr nodeHandle = std::make_shared<rclcpp::Node>(robotName + "_wb_mpc_full_ik_sliding_sqp");
 
-  WBMpcSlidingContactInterface interface(taskFile, urdfFile, referenceFile, false);
+  const MpcInputMode mpcInputMode = parseMpcInputMode(declareAndGet<std::string>(*nodeHandle, "mpc_input_mode", "sliding_wheel"));
+  std::unique_ptr<WBMpcSlidingContactInterface> interfacePtr =
+      makeSlidingContactInterface(taskFile, urdfFile, referenceFile, mpcInputMode);
+  RCLCPP_INFO(nodeHandle->get_logger(), "Full-IK sliding MPC input mode: %s", toString(mpcInputMode));
+  WBMpcSlidingContactInterface& interface = *interfacePtr;
 
   full_ik_solver::FullIkConfigLoader fullIkConfigLoader(*nodeHandle);
   full_ik_solver::FullIkConfig fullIkConfig = fullIkConfigLoader.load();

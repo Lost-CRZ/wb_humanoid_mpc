@@ -18,6 +18,7 @@
 #include <ocs2_pinocchio_interface/PinocchioEndEffectorKinematicsCppAd.h>
 
 #include <humanoid_common_mpc/HumanoidCostConstraintFactory.h>
+#include <humanoid_common_mpc/cost/StateInputQuadraticCost.h>
 #include <humanoid_common_mpc/initialization/WeightCompInitializer.h>
 #include <humanoid_common_mpc/pinocchio_model/createPinocchioModel.h>
 
@@ -30,9 +31,16 @@
 #include "humanoid_wb_mpc/cost/JointTorqueCostCppAd.h"
 #include "humanoid_wb_mpc/cost/SlidingContactStabilizerCost.h"
 #include "humanoid_wb_mpc/dynamics/WBAccelDynamicsAD.h"
+#include "humanoid_wb_mpc/dynamics/WBSlidingWheelDynamicsAD.h"
 #include "humanoid_wb_mpc/end_effector/PinocchioEndEffectorDynamicsCppAd.h"
 
 namespace ocs2::humanoid {
+
+namespace {
+
+constexpr const char* kSlidingWheelDynamicsModelName = "sliding_wheel_damped_schur_dynamics";
+
+}  // namespace
 
 // ============================================================================
 // Construction
@@ -41,11 +49,13 @@ namespace ocs2::humanoid {
 WBMpcSlidingContactInterface::WBMpcSlidingContactInterface(const std::string& taskFile,
                                                            const std::string& urdfFile,
                                                            const std::string& referenceFile,
-                                                           bool setupOCP)
+                                                           bool setupOCP,
+                                                           InputMode inputMode)
     : taskFile_(taskFile),
       urdfFile_(urdfFile),
       referenceFile_(referenceFile),
-      modelSettings_(taskFile, urdfFile, "wb_mpc_", "true") {
+      modelSettings_(taskFile, urdfFile, "wb_mpc_", "true"),
+      inputMode_(inputMode) {
   const boost::filesystem::path taskFilePath(taskFile);
   const boost::filesystem::path urdfFilePath(urdfFile);
   const boost::filesystem::path referenceFilePath(referenceFile);
@@ -73,8 +83,13 @@ WBMpcSlidingContactInterface::WBMpcSlidingContactInterface(const std::string& ta
   slidingContactConfig_ = loadSlidingContactConfig();
 
   pinocchioInterfacePtr_.reset(new PinocchioInterface(createCustomPinocchioInterface(taskFile, urdfFile, modelSettings_)));
-  mpcRobotModelPtr_.reset(new WBAccelMpcRobotModel<scalar_t>(modelSettings_));
-  mpcRobotModelADPtr_.reset(new WBAccelMpcRobotModel<ad_scalar_t>(modelSettings_));
+  if (inputMode_ == InputMode::SlidingWheel) {
+    mpcRobotModelPtr_.reset(new WBSlidingWheelMpcRobotModel(modelSettings_));
+    mpcRobotModelADPtr_.reset(new WBSlidingWheelMpcRobotModelAD(modelSettings_));
+  } else {
+    mpcRobotModelPtr_.reset(new WBAccelMpcRobotModel<scalar_t>(modelSettings_));
+    mpcRobotModelADPtr_.reset(new WBAccelMpcRobotModel<ad_scalar_t>(modelSettings_));
+  }
 
   std::unique_ptr<SwingTrajectoryPlanner> swingTrajectoryPlanner(
       new SwingTrajectoryPlanner(loadSwingTrajectorySettings(taskFile, "swing_trajectory_config", verbose_), N_CONTACTS));
@@ -114,10 +129,21 @@ void WBMpcSlidingContactInterface::setupOptimalControlProblem() {
   problemPtr_.reset(new OptimalControlProblem);
 
   std::unique_ptr<SystemDynamicsBase> dynamicsPtr;
-  dynamicsPtr.reset(new WBAccelDynamicsAD(*pinocchioInterfacePtr_, *mpcRobotModelADPtr_, "dynamics", modelSettings_));
+  if (inputMode_ == InputMode::SlidingWheel) {
+    auto* slidingWheelModelAD = dynamic_cast<WBSlidingWheelMpcRobotModelAD*>(mpcRobotModelADPtr_.get());
+    if (slidingWheelModelAD == nullptr) {
+      throw std::logic_error("Sliding-wheel input mode requires WBSlidingWheelMpcRobotModelAD");
+    }
+    dynamicsPtr.reset(new WBSlidingWheelDynamicsAD(*pinocchioInterfacePtr_, *slidingWheelModelAD, kSlidingWheelDynamicsModelName,
+                                                   modelSettings_));
+  } else {
+    dynamicsPtr.reset(new WBAccelDynamicsAD(*pinocchioInterfacePtr_, *mpcRobotModelADPtr_, "dynamics", modelSettings_));
+  }
   problemPtr_->dynamicsPtr = std::move(dynamicsPtr);
 
-  problemPtr_->costPtr->add("stateInputQuadraticCost", factory.getStateInputQuadraticCost());
+  problemPtr_->costPtr->add("stateInputQuadraticCost",
+                            inputMode_ == InputMode::SlidingWheel ? getStateInputQuadraticCost() :
+                                                                    factory.getStateInputQuadraticCost());
   problemPtr_->finalCostPtr->add("terminalCost", factory.getTerminalCost());
 
   problemPtr_->stateSoftConstraintPtr->add("jointLimits", factory.getJointLimitsConstraint());
@@ -138,7 +164,9 @@ void WBMpcSlidingContactInterface::setupOptimalControlProblem() {
                                                               modelSettings_.modelFolderCppAd, modelSettings_.recompileLibrariesCppAd,
                                                               modelSettings_.verboseCppAd));
 
-    problemPtr_->softConstraintPtr->add(footName + "_frictionForceCone", factory.getFrictionForceConeConstraint(contactIndex));
+    if (inputMode_ != InputMode::SlidingWheel) {
+      problemPtr_->softConstraintPtr->add(footName + "_frictionForceCone", factory.getFrictionForceConeConstraint(contactIndex));
+    }
     problemPtr_->softConstraintPtr->add(footName + "_contactMomentXY",
                                         factory.getContactMomentXYConstraint(contactIndex, footName + "_contact_moment_XY_constraint"));
     problemPtr_->equalityConstraintPtr->add(footName + "_zeroWrench", factory.getZeroWrenchConstraint(contactIndex));
@@ -190,9 +218,10 @@ WBMpcSlidingContactInterface::SlidingContactConfig WBMpcSlidingContactInterface:
   loadData::loadPtreeValue(pt, config.zGainScale, prefix + "z_gain_scale", verbose_);
   loadData::loadPtreeValue(pt, config.planarStabilizerWeight, prefix + "planar_stabilizer_weight", verbose_);
   loadData::loadPtreeValue(pt, config.stabilizerCommandDisableThreshold, prefix + "stabilizer_command_disable_threshold", verbose_);
+  loadData::loadPtreeValue(pt, config.planarAccelerationInputCostWeight, prefix + "planar_acceleration_input_cost_weight", verbose_);
 
   if (config.zGainScale < 0.0 || config.rollPitchGainScale < 0.0 || config.planarStabilizerWeight < 0.0 ||
-      config.stabilizerCommandDisableThreshold < 0.0) {
+      config.stabilizerCommandDisableThreshold < 0.0 || config.planarAccelerationInputCostWeight < 0.0) {
     throw std::runtime_error("sliding_wheel_contact gain scales must be non-negative");
   }
 
@@ -201,10 +230,34 @@ WBMpcSlidingContactInterface::SlidingContactConfig WBMpcSlidingContactInterface:
               << " wheel_height_offset=" << config.wheelHeightOffset << " z_gain_scale=" << config.zGainScale
               << " roll_pitch_gain_scale=" << config.rollPitchGainScale
               << " planar_stabilizer_weight=" << config.planarStabilizerWeight
-              << " stabilizer_command_disable_threshold=" << config.stabilizerCommandDisableThreshold << std::endl;
+              << " stabilizer_command_disable_threshold=" << config.stabilizerCommandDisableThreshold
+              << " planar_acceleration_input_cost_weight=" << config.planarAccelerationInputCostWeight << std::endl;
   }
 
   return config;
+}
+
+std::unique_ptr<StateInputCost> WBMpcSlidingContactInterface::getStateInputQuadraticCost() const {
+  matrix_t Q(mpcRobotModelADPtr_->getStateDim(), mpcRobotModelADPtr_->getStateDim());
+  loadData::loadEigenMatrix(taskFile_, "Q", Q);
+  matrix_t R(mpcRobotModelADPtr_->getInputDim(), mpcRobotModelADPtr_->getInputDim());
+  loadData::loadEigenMatrix(taskFile_, "R", R);
+
+  if (inputMode_ == InputMode::SlidingWheel) {
+    const auto* slidingWheelModel = dynamic_cast<const WBSlidingWheelMpcRobotModel*>(mpcRobotModelPtr_.get());
+    if (slidingWheelModel == nullptr) {
+      throw std::logic_error("Sliding-wheel input mode requires WBSlidingWheelMpcRobotModel");
+    }
+    for (size_t contactIndex = 0; contactIndex < N_CONTACTS; ++contactIndex) {
+      const Eigen::Index accelerationStart =
+          static_cast<Eigen::Index>(slidingWheelModel->getContactPlanarAccelerationStartIndex(contactIndex));
+      R(accelerationStart, accelerationStart) = slidingContactConfig_.planarAccelerationInputCostWeight;
+      R(accelerationStart + 1, accelerationStart + 1) = slidingContactConfig_.planarAccelerationInputCostWeight;
+    }
+  }
+
+  return std::unique_ptr<StateInputCost>(
+      new StateInputQuadraticCost(std::move(Q), std::move(R), *referenceManagerPtr_, *pinocchioInterfacePtr_, *mpcRobotModelPtr_));
 }
 
 std::unique_ptr<StateInputConstraint> WBMpcSlidingContactInterface::getSlidingStanceFootConstraint(
@@ -319,6 +372,51 @@ std::unique_ptr<StateInputCost> WBMpcSlidingContactInterface::getJointTorqueCost
   loadData::loadEigenMatrix(taskFile, "joint_torque_weights", jointTorqueWeights);
   return std::unique_ptr<StateInputCost>(
       new JointTorqueCostCppAd(jointTorqueWeights, *pinocchioInterfacePtr_, *mpcRobotModelADPtr_, "jointTorqueCost", modelSettings_));
+}
+
+WBMpcSlidingWheelInterface::WBMpcSlidingWheelInterface(const std::string& taskFile,
+                                                       const std::string& urdfFile,
+                                                       const std::string& referenceFile,
+                                                       bool setupOCP)
+    : WBMpcSlidingContactInterface(taskFile, urdfFile, referenceFile, setupOCP, InputMode::SlidingWheel) {}
+
+vector2_t WBMpcSlidingWheelInterface::getContactPlanarAcceleration(const vector_t& input, size_t contactIndex) const {
+  return getSlidingWheelMpcRobotModel().getContactPlanarAcceleration(input, contactIndex);
+}
+
+vector6_t WBMpcSlidingWheelInterface::getReconstructedContactWrench(const vector_t& state,
+                                                                    const vector_t& input,
+                                                                    size_t contactIndex) {
+  if (contactIndex >= N_CONTACTS) {
+    throw std::out_of_range("contactIndex is out of range");
+  }
+  const std::array<vector6_t, N_CONTACTS> wrenches =
+      reconstructSlidingWheelContactWrenches(state, input, getPinocchioInterface(), getSlidingWheelMpcRobotModel());
+  return wrenches[contactIndex];
+}
+
+const WBSlidingWheelMpcRobotModel& WBMpcSlidingWheelInterface::getSlidingWheelMpcRobotModel() const {
+  const auto* model = dynamic_cast<const WBSlidingWheelMpcRobotModel*>(&getMpcRobotModel());
+  if (model == nullptr) {
+    throw std::logic_error("WBMpcSlidingWheelInterface is not backed by WBSlidingWheelMpcRobotModel");
+  }
+  return *model;
+}
+
+WBSlidingWheelMpcRobotModel& WBMpcSlidingWheelInterface::getSlidingWheelMpcRobotModel() {
+  auto* slidingModel = dynamic_cast<WBSlidingWheelMpcRobotModel*>(&getMpcRobotModel());
+  if (slidingModel == nullptr) {
+    throw std::logic_error("WBMpcSlidingWheelInterface is not backed by WBSlidingWheelMpcRobotModel");
+  }
+  return *slidingModel;
+}
+
+const WBSlidingWheelMpcRobotModelAD& WBMpcSlidingWheelInterface::getSlidingWheelMpcRobotModelAD() const {
+  const auto* model = dynamic_cast<const WBSlidingWheelMpcRobotModelAD*>(&getMpcRobotModelAD());
+  if (model == nullptr) {
+    throw std::logic_error("WBMpcSlidingWheelInterface is not backed by WBSlidingWheelMpcRobotModelAD");
+  }
+  return *model;
 }
 
 }  // namespace ocs2::humanoid

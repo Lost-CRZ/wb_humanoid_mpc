@@ -12,8 +12,6 @@
 #include <utility>
 #include <vector>
 
-#include <proxsuite/proxqp/dense/dense.hpp>
-
 #include "common.h"
 #include "interface/robotBackEndInterface.h"
 #include "ulh_robot_backend/PDControllerTpl.hpp"
@@ -35,6 +33,13 @@ private:
   static double approach(double current, double target, double maximum_delta);
   static double signedDirection(double value);
   static double wheelSpeedSquared(const PlanarVelocity & command, double wheel_x);
+  static double wheelAccelerationAlongHeading(
+    const PlanarAcceleration & command,
+    double wheel_x,
+    double steering);
+  static double wheelForceAlongHeading(
+    const PlanarForce & command,
+    double steering);
   static double weightedVelocityError(
     const PlanarVelocity & velocity,
     const PlanarVelocity & reference,
@@ -79,14 +84,13 @@ private:
     const TwoWDTwoWSModuleState & state,
     double desired_steering,
     double desired_drive_velocity,
+    double desired_drive_force,
     double normal_force,
     double dt);
 
   QPSolverConfig qp_config_;
   PDController steering_pd_;
   PDController drive_pd_;
-  proxsuite::proxqp::dense::QP<double> module_qp_;
-  bool module_qp_initialized_{false};
   std::array<double, 2> previous_steering_{0.0, 0.0};
   std::array<double, 2> previous_drive_direction_{1.0, 1.0};
   std::array<double, 2> tracked_drive_velocity_{0.0, 0.0};

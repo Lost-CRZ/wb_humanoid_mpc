@@ -240,7 +240,7 @@ class WBAccelMpcRobotModel : public MpcRobotModelBase<SCALAR_T> {
     input.segment(getContactMomentStartIndices(contactIndex), 3) = moment;
   };
 
- private:
+ protected:
   WBAccelMpcRobotModel(const WBAccelMpcRobotModel& rhs) : MpcRobotModelBase<SCALAR_T>(rhs){};
 };
 
